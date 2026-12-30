@@ -224,7 +224,7 @@ const AppShell: React.FC = () => {
               onClick={() => navigateTo('settings', {tab: 'sync'})}
               className="w-full flex items-center justify-center gap-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white px-3 py-2 text-xs font-medium whitespace-nowrap"
             >
-              <span>{lang === 'ur' ? 'اکاؤنٹ / ڈیوائس لنک' : 'Login & Link Devices'}</span>
+              <span>{lang === 'ur' ? 'سائن ان / نیا اکاؤنٹ اور سنک' : 'Sign In / Sign Up & Sync'}</span>
             </button>
           )}
           {user ? (

@@ -4,6 +4,8 @@ import {
   Building2,
   CheckCircle2,
   Copy,
+  Globe,
+  Info,
   KeyRound,
   Link2,
   LogOut,
@@ -26,6 +28,7 @@ import {
   type PermissionKey,
   type RolePermissions,
 } from '../config/permissions';
+import {apiFetchJson, getApiBase, isStandaloneOfflineShell, setApiBase} from '../utils/api';
 
 interface AuthStatus {
   developerClaimed: boolean;
@@ -79,6 +82,10 @@ export const ServerAuthPanel: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [serverUrlInput, setServerUrlInput] = useState(() => getApiBase());
+  const [showServerUrl, setShowServerUrl] = useState(() => isStandaloneOfflineShell() || Boolean(getApiBase()));
+  const [serverReachable, setServerReachable] = useState<boolean | null>(null);
+  const lang: 'en' | 'ur' = isUr ? 'ur' : 'en';
 
   // Join existing business with Link Code (mobile / laptop linking)
   const [joinCode, setJoinCode] = useState(() => {
@@ -135,82 +142,130 @@ export const ServerAuthPanel: React.FC = () => {
   const [permTargetId, setPermTargetId] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
-    try {
-      const res = await fetch('/api/auth/status');
-      if (!res.ok) return;
-      const data = (await res.json()) as AuthStatus;
-      setStatus(data);
-      if (!data.developerClaimed) {
-        setAuthTab((prev) => (prev === 'register' || prev === 'join' ? prev : 'setup'));
-      }
-    } catch {
-      // Offline — keep local state usable
+    const res = await apiFetchJson<AuthStatus>('/api/auth/status', undefined, lang);
+    if (!res.ok) {
+      setServerReachable(false);
+      if (res.nonJson) setShowServerUrl(true);
+      return;
     }
-  }, []);
+    setServerReachable(true);
+    setStatus(res.data);
+    if (!res.data.developerClaimed) {
+      setAuthTab((prev) => (prev === 'register' || prev === 'join' ? prev : 'setup'));
+    }
+  }, [lang]);
 
   useEffect(() => {
     void loadStatus();
   }, [loadStatus]);
 
+  const handleSaveServerUrl = async () => {
+    const clean = serverUrlInput.trim().replace(/\/+$/, '');
+    if (clean && !/^https?:\/\//i.test(clean)) {
+      setErrorMsg(
+        isUr
+          ? 'سرور URL https:// یا http:// سے شروع ہونا چاہیے۔'
+          : 'Server URL must start with https:// or http://',
+      );
+      return;
+    }
+    setApiBase(clean);
+    setServerUrlInput(clean);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    const res = await apiFetchJson<AuthStatus>('/api/auth/status', undefined, lang);
+    if (res.ok) {
+      setServerReachable(true);
+      setStatus(res.data);
+      setSuccessMsg(
+        isUr
+          ? 'لائیو سنک سرور سے رابطہ کامیاب ہو گیا۔'
+          : 'Connected to live sync server successfully.',
+      );
+    } else {
+      setServerReachable(false);
+      setShowServerUrl(true);
+      setErrorMsg(res.error || (isUr ? 'سرور سے رابطہ نہیں ہو سکا۔' : 'Could not connect to server.'));
+    }
+  };
+
+  const handleResetServerUrl = () => {
+    setApiBase('');
+    setServerUrlInput('');
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    void loadStatus();
+  };
+
   const loadDevBusinesses = useCallback(async () => {
     if (!serverToken || serverUser?.role !== 'developer') return;
-    try {
-      const res = await fetch('/api/dev/businesses', {
-        headers: {Authorization: `Bearer ${serverToken}`},
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as {businesses: DevBusinessRow[]};
-      setDevBusinesses(data.businesses || []);
-    } catch {
-      // ignore
+    const res = await apiFetchJson<{businesses: DevBusinessRow[]}>(
+      '/api/dev/businesses',
+      {headers: {Authorization: `Bearer ${serverToken}`}},
+      lang,
+    );
+    if (res.ok) {
+      setDevBusinesses(res.data.businesses || []);
     }
-  }, [serverToken, serverUser?.role]);
+  }, [serverToken, serverUser?.role, lang]);
 
-  const loadDevBizUsers = useCallback(async (businessId: string) => {
-    if (!serverToken || serverUser?.role !== 'developer') return;
-    try {
-      const res = await fetch(`/api/admin/users?businessId=${encodeURIComponent(businessId)}`, {
-        headers: {Authorization: `Bearer ${serverToken}`},
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as {users: AdminUserRow[]};
-      setDevBizUsers(data.users || []);
-    } catch {
-      // ignore
-    }
-  }, [serverToken, serverUser?.role]);
+  const loadDevBizUsers = useCallback(
+    async (businessId: string) => {
+      if (!serverToken || serverUser?.role !== 'developer') return;
+      const res = await apiFetchJson<{users: AdminUserRow[]}>(
+        `/api/admin/users?businessId=${encodeURIComponent(businessId)}`,
+        {headers: {Authorization: `Bearer ${serverToken}`}},
+        lang,
+      );
+      if (res.ok) {
+        setDevBizUsers(res.data.users || []);
+      }
+    },
+    [serverToken, serverUser?.role, lang],
+  );
 
   const handleDevToggleUserActive = async (row: AdminUserRow) => {
     if (!serverToken || !devSelectedBizId) return;
-    const res = await fetch(`/api/admin/users/${row.id}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${serverToken}`,
+    const res = await apiFetchJson(
+      `/api/admin/users/${row.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${serverToken}`,
+        },
+        body: JSON.stringify({active: !row.active}),
       },
-      body: JSON.stringify({active: !row.active}),
-    });
+      lang,
+    );
     if (res.ok) {
-      notify(row.active ? `User "${row.username}" denied (disabled)` : `User "${row.username}" allowed (enabled)`, 'info');
+      notify(
+        row.active
+          ? isUr
+            ? `صارف "${row.username}" کو بلاک کر دیا گیا`
+            : `User "${row.username}" denied (disabled)`
+          : isUr
+            ? `صارف "${row.username}" کو اجازت دے دی گئی`
+            : `User "${row.username}" allowed (enabled)`,
+        'info',
+      );
       await loadDevBizUsers(devSelectedBizId);
     } else {
-      notify('Could not update user access', 'error');
+      notify(res.error || (isUr ? 'صارف کی اجازت تبدیل نہیں ہو سکی' : 'Could not update user access'), 'error');
     }
   };
 
   const loadAdminUsers = useCallback(async () => {
     if (!serverToken || serverUser?.role !== 'admin') return;
-    try {
-      const res = await fetch('/api/admin/users', {
-        headers: {Authorization: `Bearer ${serverToken}`},
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as {users: AdminUserRow[]};
-      setAdminUsers(data.users || []);
-    } catch {
-      // ignore
+    const res = await apiFetchJson<{users: AdminUserRow[]}>(
+      '/api/admin/users',
+      {headers: {Authorization: `Bearer ${serverToken}`}},
+      lang,
+    );
+    if (res.ok) {
+      setAdminUsers(res.data.users || []);
     }
-  }, [serverToken, serverUser?.role]);
+  }, [serverToken, serverUser?.role, lang]);
 
   useEffect(() => {
     if (serverUser?.role === 'developer') void loadDevBusinesses();
@@ -223,25 +278,34 @@ export const ServerAuthPanel: React.FC = () => {
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({username: loginUser, password: loginPass}),
-      });
-      const data = (await res.json()) as {
+      const res = await apiFetchJson<{
         token?: string;
         user?: ServerUserInfo;
         business?: ServerBusinessInfo | null;
         error?: string;
-      };
-      if (!res.ok || !data.token || !data.user) {
-        throw new Error(data.error || 'Invalid credentials.');
+      }>(
+        '/api/auth/login',
+        {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({username: loginUser, password: loginPass}),
+        },
+        lang,
+      );
+      if (res.nonJson) setShowServerUrl(true);
+      if (!res.ok || !res.data.token || !res.data.user) {
+        throw new Error(res.error || (isUr ? 'غلط یوزرنیم یا پاس ورڈ۔' : 'Invalid credentials.'));
       }
-      setServerSession(data.token, data.user, data.business || null);
+      setServerSession(res.data.token, res.data.user, res.data.business || null);
       setLoginPass('');
-      notify(`Signed in as ${data.user.username} (${data.user.role})`, 'success');
+      notify(
+        isUr
+          ? `${res.data.user.username} (${res.data.user.role}) کے طور پر سائن ان ہو گیا`
+          : `Signed in as ${res.data.user.username} (${res.data.user.role})`,
+        'success',
+      );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Login failed.');
+      setErrorMsg(err instanceof Error ? err.message : isUr ? 'لاگ ان ناکام ہو گیا۔' : 'Login failed.');
     } finally {
       setBusy(false);
     }
@@ -253,29 +317,33 @@ export const ServerAuthPanel: React.FC = () => {
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const res = await fetch('/api/auth/setup-developer', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          username: setupUser,
-          displayName: setupDisplay,
-          password: setupPass,
-        }),
-      });
-      const data = (await res.json()) as {
+      const res = await apiFetchJson<{
         token?: string;
         user?: ServerUserInfo;
         error?: string;
-      };
-      if (!res.ok || !data.token || !data.user) {
-        throw new Error(data.error || 'Could not claim Developer account.');
+      }>(
+        '/api/auth/setup-developer',
+        {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            username: setupUser,
+            displayName: setupDisplay,
+            password: setupPass,
+          }),
+        },
+        lang,
+      );
+      if (res.nonJson) setShowServerUrl(true);
+      if (!res.ok || !res.data.token || !res.data.user) {
+        throw new Error(res.error || (isUr ? 'ڈویلپر اکاؤنٹ نہیں بن سکا۔' : 'Could not claim Developer account.'));
       }
-      setServerSession(data.token, data.user, null);
+      setServerSession(res.data.token, res.data.user, null);
       setSetupPass('');
       void loadStatus();
-      notify('Developer account claimed successfully', 'success');
+      notify(isUr ? 'ڈویلپر اکاؤنٹ کامیابی سے بن گیا' : 'Developer account claimed successfully', 'success');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Setup failed.');
+      setErrorMsg(err instanceof Error ? err.message : isUr ? 'سیٹ اپ ناکام ہو گیا۔' : 'Setup failed.');
     } finally {
       setBusy(false);
     }
@@ -287,20 +355,28 @@ export const ServerAuthPanel: React.FC = () => {
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const res = await fetch('/api/auth/register-business', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          businessName: regBizName,
-          ownerName: regOwner,
-          phone: regPhone,
-          username: regUser,
-          password: regPass,
-        }),
-      });
-      const data = (await res.json()) as {message?: string; error?: string};
-      if (!res.ok) throw new Error(data.error || 'Registration failed.');
-      setSuccessMsg(data.message || 'Business request submitted! Waiting for Developer approval.');
+      const res = await apiFetchJson<{message?: string; error?: string}>(
+        '/api/auth/register-business',
+        {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            businessName: regBizName,
+            ownerName: regOwner,
+            phone: regPhone,
+            username: regUser,
+            password: regPass,
+          }),
+        },
+        lang,
+      );
+      if (res.nonJson) setShowServerUrl(true);
+      if (!res.ok) throw new Error(res.error || (isUr ? 'رجسٹریشن ناکام ہو گئی۔' : 'Registration failed.'));
+      setSuccessMsg(
+        isUr
+          ? 'کاروباری اکاؤنٹ کی درخواست جمع ہو گئی! ڈویلپر کی منظوری کے بعد سائن ان کریں۔'
+          : res.data.message || 'Business request submitted! Waiting for Developer approval.',
+      );
       setRegBizName('');
       setRegOwner('');
       setRegPhone('');
@@ -309,7 +385,7 @@ export const ServerAuthPanel: React.FC = () => {
       setAuthTab('login');
       void loadStatus();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Registration failed.');
+      setErrorMsg(err instanceof Error ? err.message : isUr ? 'رجسٹریشن ناکام ہو گئی۔' : 'Registration failed.');
     } finally {
       setBusy(false);
     }
@@ -321,32 +397,35 @@ export const ServerAuthPanel: React.FC = () => {
     setBusy(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/dev/businesses', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${serverToken}`,
+      const res = await apiFetchJson<{error?: string}>(
+        '/api/dev/businesses',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${serverToken}`,
+          },
+          body: JSON.stringify({
+            name: newBizName,
+            ownerName: newBizOwner,
+            phone: newBizPhone,
+            username: newBizAdminUser,
+            password: newBizAdminPass,
+            maxUsers: newBizMaxUsers,
+          }),
         },
-        body: JSON.stringify({
-          name: newBizName,
-          ownerName: newBizOwner,
-          phone: newBizPhone,
-          username: newBizAdminUser,
-          password: newBizAdminPass,
-          maxUsers: newBizMaxUsers,
-        }),
-      });
-      const data = (await res.json()) as {error?: string};
-      if (!res.ok) throw new Error(data.error || 'Failed to create business.');
+        lang,
+      );
+      if (!res.ok) throw new Error(res.error || (isUr ? 'کاروبار نہیں بن سکا۔' : 'Failed to create business.'));
       setNewBizName('');
       setNewBizOwner('');
       setNewBizPhone('');
       setNewBizAdminUser('');
       setNewBizAdminPass('');
-      notify('Approved business & admin created', 'success');
+      notify(isUr ? 'منظور شدہ کاروبار اور ایڈمن بن گیا' : 'Approved business & admin created', 'success');
       await loadDevBusinesses();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Create failed.');
+      setErrorMsg(err instanceof Error ? err.message : isUr ? 'بنانے میں خرابی۔' : 'Create failed.');
     } finally {
       setBusy(false);
     }
@@ -355,16 +434,20 @@ export const ServerAuthPanel: React.FC = () => {
   const handleDevSetStatus = async (bizId: string, nextStatus: 'approved' | 'pending' | 'suspended', maxUsers?: number) => {
     if (!serverToken) return;
     try {
-      const res = await fetch(`/api/dev/businesses/${bizId}/status`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${serverToken}`,
+      const res = await apiFetchJson(
+        `/api/dev/businesses/${bizId}/status`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${serverToken}`,
+          },
+          body: JSON.stringify({status: nextStatus, maxUsers}),
         },
-        body: JSON.stringify({status: nextStatus, maxUsers}),
-      });
-      if (!res.ok) throw new Error('Update failed.');
-      notify(`Business marked ${nextStatus}`, 'success');
+        lang,
+      );
+      if (!res.ok) throw new Error(res.error || 'Update failed.');
+      notify(isUr ? `کاروبار کی حالت تبدیل ہو گئی: ${nextStatus}` : `Business marked ${nextStatus}`, 'success');
       await loadDevBusinesses();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Status update failed', 'error');
@@ -377,28 +460,31 @@ export const ServerAuthPanel: React.FC = () => {
     setBusy(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/admin/users', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${serverToken}`,
+      const res = await apiFetchJson<{error?: string}>(
+        '/api/admin/users',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${serverToken}`,
+          },
+          body: JSON.stringify({
+            username: staffUser,
+            displayName: staffDisplay,
+            password: staffPass,
+            staffRole,
+          }),
         },
-        body: JSON.stringify({
-          username: staffUser,
-          displayName: staffDisplay,
-          password: staffPass,
-          staffRole,
-        }),
-      });
-      const data = (await res.json()) as {error?: string};
-      if (!res.ok) throw new Error(data.error || 'Failed to create user.');
+        lang,
+      );
+      if (!res.ok) throw new Error(res.error || (isUr ? 'صارف نہیں بن سکا۔' : 'Failed to create user.'));
       setStaffUser('');
       setStaffDisplay('');
       setStaffPass('');
-      notify('Staff account connected', 'success');
+      notify(isUr ? 'اسٹاف اکاؤنٹ لنک ہو گیا' : 'Staff account connected', 'success');
       await loadAdminUsers();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Create user failed.');
+      setErrorMsg(err instanceof Error ? err.message : isUr ? 'صارف بنانے میں خرابی۔' : 'Create user failed.');
     } finally {
       setBusy(false);
     }
@@ -406,30 +492,49 @@ export const ServerAuthPanel: React.FC = () => {
 
   const handleAdminToggleActive = async (row: AdminUserRow) => {
     if (!serverToken) return;
-    const res = await fetch(`/api/admin/users/${row.id}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${serverToken}`,
+    const res = await apiFetchJson(
+      `/api/admin/users/${row.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${serverToken}`,
+        },
+        body: JSON.stringify({active: !row.active}),
       },
-      body: JSON.stringify({active: !row.active}),
-    });
+      lang,
+    );
     if (res.ok) {
-      notify(row.active ? 'User disabled' : 'User enabled', 'info');
+      notify(
+        row.active
+          ? isUr
+            ? 'صارف بلاک کر دیا گیا'
+            : 'User disabled'
+          : isUr
+            ? 'صارف فعال کر دیا گیا'
+            : 'User enabled',
+        'info',
+      );
       await loadAdminUsers();
+    } else {
+      notify(res.error || (isUr ? 'تبدیلی محفوظ نہیں ہو سکی' : 'Update failed'), 'error');
     }
   };
 
   const handleAdminRoleChange = async (row: AdminUserRow, nextRole: StaffRole) => {
     if (!serverToken) return;
-    const res = await fetch(`/api/admin/users/${row.id}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${serverToken}`,
+    const res = await apiFetchJson(
+      `/api/admin/users/${row.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${serverToken}`,
+        },
+        body: JSON.stringify({staffRole: nextRole}),
       },
-      body: JSON.stringify({staffRole: nextRole}),
-    });
+      lang,
+    );
     if (res.ok) {
       notify(isUr ? 'رول تبدیل ہو گیا' : 'Role updated', 'success');
       await loadAdminUsers();
@@ -444,14 +549,18 @@ export const ServerAuthPanel: React.FC = () => {
       ...(row.permissions || {}),
       [key]: nextVal,
     };
-    const res = await fetch(`/api/admin/users/${row.id}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${serverToken}`,
+    const res = await apiFetchJson(
+      `/api/admin/users/${row.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${serverToken}`,
+        },
+        body: JSON.stringify({permissions: nextOverrides}),
       },
-      body: JSON.stringify({permissions: nextOverrides}),
-    });
+      lang,
+    );
     if (res.ok) {
       notify(
         isUr
@@ -461,21 +570,25 @@ export const ServerAuthPanel: React.FC = () => {
       );
       await loadAdminUsers();
     } else {
-      notify(isUr ? 'اجازت محفوظ نہیں ہو سکی' : 'Could not update permission', 'error');
+      notify(res.error || (isUr ? 'اجازت محفوظ نہیں ہو سکی' : 'Could not update permission'), 'error');
     }
   };
 
   const handleResetUserPermissions = async (row: AdminUserRow) => {
     if (!serverToken) return;
     const base = ROLE_PERMISSIONS[row.staffRole] || ROLE_PERMISSIONS.Salesperson;
-    const res = await fetch(`/api/admin/users/${row.id}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${serverToken}`,
+    const res = await apiFetchJson(
+      `/api/admin/users/${row.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${serverToken}`,
+        },
+        body: JSON.stringify({permissions: base}),
       },
-      body: JSON.stringify({permissions: base}),
-    });
+      lang,
+    );
     if (res.ok) {
       notify(isUr ? 'رول کی ڈیفالٹ اجازتیں بحال ہو گئیں' : 'Reset permissions to role defaults', 'success');
       await loadAdminUsers();
@@ -484,37 +597,45 @@ export const ServerAuthPanel: React.FC = () => {
 
   const handleAdminResetPassword = async (userId: string) => {
     if (!serverToken || resetPassDraft.length < 6) {
-      notify('New password must be at least 6 characters', 'error');
+      notify(isUr ? 'نیا پاس ورڈ کم از کم 6 حروف کا ہو' : 'New password must be at least 6 characters', 'error');
       return;
     }
-    const res = await fetch(`/api/admin/users/${userId}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${serverToken}`,
+    const res = await apiFetchJson(
+      `/api/admin/users/${userId}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${serverToken}`,
+        },
+        body: JSON.stringify({password: resetPassDraft}),
       },
-      body: JSON.stringify({password: resetPassDraft}),
-    });
+      lang,
+    );
     if (res.ok) {
       setResetTargetId(null);
       setResetPassDraft('');
-      notify('Password updated', 'success');
+      notify(isUr ? 'پاس ورڈ تبدیل ہو گیا' : 'Password updated', 'success');
     } else {
-      notify('Password update failed', 'error');
+      notify(res.error || (isUr ? 'پاس ورڈ تبدیل نہیں ہو سکا' : 'Password update failed'), 'error');
     }
   };
 
   const handleAdminDeleteUser = async (userId: string) => {
     if (!serverToken) return;
-    const res = await fetch(`/api/admin/users/${userId}`, {
-      method: 'DELETE',
-      headers: {Authorization: `Bearer ${serverToken}`},
-    });
+    const res = await apiFetchJson(
+      `/api/admin/users/${userId}`,
+      {
+        method: 'DELETE',
+        headers: {Authorization: `Bearer ${serverToken}`},
+      },
+      lang,
+    );
     if (res.ok) {
       notify(isUr ? 'صارف ہٹا دیا گیا' : 'Staff account removed', 'info');
       await loadAdminUsers();
     } else {
-      notify(isUr ? 'صارف ہٹایا نہیں جا سکا' : 'Could not remove account', 'error');
+      notify(res.error || (isUr ? 'صارف ہٹایا نہیں جا سکا' : 'Could not remove account'), 'error');
     }
   };
 
@@ -525,38 +646,42 @@ export const ServerAuthPanel: React.FC = () => {
     setSuccessMsg(null);
     try {
       const cleanDevice = joinDeviceName.trim() || settings.deviceName || 'Linked Device';
-      const res = await fetch('/api/auth/join-business', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          joinCode: joinCode.trim().toUpperCase(),
-          displayName: joinDisplayName.trim(),
-          deviceName: cleanDevice,
-          deviceId: settings.deviceId,
-          username: joinUsername.trim(),
-          password: joinPassword,
-        }),
-      });
-      const data = (await res.json()) as {
+      const res = await apiFetchJson<{
         token?: string;
         user?: ServerUserInfo;
         business?: ServerBusinessInfo | null;
         error?: string;
-      };
-      if (!res.ok || !data.token || !data.user) {
-        throw new Error(data.error || (isUr ? 'ڈیوائس لنک نہیں ہو سکی' : 'Could not link device.'));
+      }>(
+        '/api/auth/join-business',
+        {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            joinCode: joinCode.trim().toUpperCase(),
+            displayName: joinDisplayName.trim(),
+            deviceName: cleanDevice,
+            deviceId: settings.deviceId,
+            username: joinUsername.trim(),
+            password: joinPassword,
+          }),
+        },
+        lang,
+      );
+      if (res.nonJson) setShowServerUrl(true);
+      if (!res.ok || !res.data.token || !res.data.user) {
+        throw new Error(res.error || (isUr ? 'ڈیوائس لنک نہیں ہو سکی' : 'Could not link device.'));
       }
       updateSettings({deviceName: cleanDevice});
-      setServerSession(data.token, data.user, data.business || null);
+      setServerSession(res.data.token, res.data.user, res.data.business || null);
       setJoinPassword('');
       notify(
         isUr
           ? `یہ ڈیوائس (${cleanDevice}) کامیابی سے لنک ہو گئی`
-          : `Device "${cleanDevice}" linked to ${data.business?.name || 'business'}`,
+          : `Device "${cleanDevice}" linked to ${res.data.business?.name || 'business'}`,
         'success',
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : (isUr ? 'لنک کرنے میں خرابی' : 'Join failed.'));
+      setErrorMsg(err instanceof Error ? err.message : isUr ? 'لنک کرنے میں خرابی' : 'Join failed.');
     } finally {
       setBusy(false);
     }
@@ -564,24 +689,26 @@ export const ServerAuthPanel: React.FC = () => {
 
   const handleRegenerateJoinCode = async () => {
     if (!serverToken) return;
-    try {
-      const res = await fetch('/api/admin/business/regenerate-code', {
+    const res = await apiFetchJson<{business?: ServerBusinessInfo; joinCode?: string; error?: string}>(
+      '/api/admin/business/regenerate-code',
+      {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${serverToken}`,
         },
         body: JSON.stringify({}),
-      });
-      const data = (await res.json()) as {business?: ServerBusinessInfo; joinCode?: string; error?: string};
-      if (!res.ok || !data.business) throw new Error(data.error || 'Failed');
-      if (serverUser) {
-        setServerSession(serverToken, serverUser, data.business);
-      }
-      notify(isUr ? `نیا لنک کوڈ بن گیا: ${data.joinCode}` : `New link code: ${data.joinCode}`, 'success');
-    } catch {
-      notify(isUr ? 'کوڈ تبدیل نہیں ہو سکا' : 'Could not regenerate link code', 'error');
+      },
+      lang,
+    );
+    if (!res.ok || !res.data.business) {
+      notify(res.error || (isUr ? 'کوڈ تبدیل نہیں ہو سکا' : 'Could not regenerate link code'), 'error');
+      return;
     }
+    if (serverUser) {
+      setServerSession(serverToken, serverUser, res.data.business);
+    }
+    notify(isUr ? `نیا لنک کوڈ بن گیا: ${res.data.joinCode}` : `New link code: ${res.data.joinCode}`, 'success');
   };
 
   const copyText = (text: string, label: string) => {
@@ -634,39 +761,137 @@ export const ServerAuthPanel: React.FC = () => {
           />
         </div>
 
-        <div className="inline-flex flex-wrap rounded-lg bg-slate-100 dark:bg-slate-800 p-1 gap-1">
-          <button
-            type="button"
-            onClick={() => {setAuthTab('login'); setErrorMsg(null);}}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${authTab === 'login' ? 'bg-white dark:bg-slate-900 shadow-sm' : 'text-slate-600 dark:text-slate-300'}`}
-          >
-            {isUr ? 'سائن ان' : 'Sign In'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {setAuthTab('join'); setErrorMsg(null);}}
-            className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${authTab === 'join' ? 'bg-teal-700 text-white shadow-sm' : 'text-teal-700 dark:text-teal-300'}`}
-          >
-            <Link2 className="w-3.5 h-3.5" />
-            {isUr ? 'لنک کوڈ سے ڈیوائس جوڑیں' : 'Join with Link Code'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {setAuthTab('register'); setErrorMsg(null);}}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${authTab === 'register' ? 'bg-white dark:bg-slate-900 shadow-sm' : 'text-slate-600 dark:text-slate-300'}`}
-          >
-            {isUr ? 'نیا کاروباری اکاؤنٹ' : 'Request Business Account'}
-          </button>
-          {status && !status.developerClaimed && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex flex-wrap rounded-lg bg-slate-100 dark:bg-slate-800 p-1 gap-1">
             <button
               type="button"
-              onClick={() => {setAuthTab('setup'); setErrorMsg(null);}}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${authTab === 'setup' ? 'bg-white dark:bg-slate-900 shadow-sm text-teal-700 dark:text-teal-400' : 'text-teal-700 dark:text-teal-400'}`}
+              onClick={() => {setAuthTab('login'); setErrorMsg(null); setSuccessMsg(null);}}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap ${authTab === 'login' ? 'bg-teal-700 text-white shadow-sm' : 'text-slate-700 dark:text-slate-300'}`}
             >
-              {isUr ? 'ڈویلپر اکاؤنٹ بنائیں' : 'First-Run Developer Setup'}
+              {isUr ? 'سائن ان' : 'Sign In'}
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => {setAuthTab('register'); setErrorMsg(null); setSuccessMsg(null);}}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap ${authTab === 'register' ? 'bg-slate-900 dark:bg-teal-700 text-white shadow-sm' : 'text-slate-700 dark:text-slate-300'}`}
+            >
+              {isUr ? 'سائن اپ (نیا کاروبار)' : 'Sign Up (New Business)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {setAuthTab('join'); setErrorMsg(null); setSuccessMsg(null);}}
+              className={`inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap ${authTab === 'join' ? 'bg-teal-700 text-white shadow-sm' : 'text-teal-700 dark:text-teal-300'}`}
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              {isUr ? 'لنک کوڈ سے ڈیوائس جوڑیں' : 'Join with Link Code'}
+            </button>
+            {status && !status.developerClaimed && (
+              <button
+                type="button"
+                onClick={() => {setAuthTab('setup'); setErrorMsg(null); setSuccessMsg(null);}}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap ${authTab === 'setup' ? 'bg-white dark:bg-slate-900 shadow-sm text-teal-700 dark:text-teal-400' : 'text-teal-700 dark:text-teal-400'}`}
+              >
+                {isUr ? 'ڈویلپر اکاؤنٹ بنائیں' : 'First-Run Developer Setup'}
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowServerUrl((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            <Globe className="w-3.5 h-3.5 text-teal-700" />
+            {isUr ? 'سرور URL' : 'Server URL'}
+          </button>
         </div>
+
+        {/* Clear Developer, Sign-Up & Multi-Device Guide */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/50 p-3 text-[11px] leading-relaxed space-y-1.5">
+          <p className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+            <Info className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+            {isUr ? 'سائن ان اور سائن اپ رہنمائی' : 'Quick Guide: Developer, Sign Up & Multi-Device Sync'}
+          </p>
+          <ul className="space-y-1 text-slate-600 dark:text-slate-400 list-disc ps-4">
+            <li>
+              <strong className="text-slate-800 dark:text-slate-200">{isUr ? 'ڈویلپر لاگ ان:' : 'Developer Login:'}</strong>{' '}
+              {status?.envDevConfigured
+                ? isUr
+                  ? 'اس سرور پر ڈویلپر اکاؤنٹ سرور سیٹنگز میں پہلے سے موجود ہے۔ اپنا ڈویلپر یوزرنیم اور پاس ورڈ اوپر "سائن ان" ٹیب میں درج کریں۔'
+                  : 'Developer credentials are configured on this server. Enter your DEV_ADMIN_USERNAME and DEV_ADMIN_PASSWORD in the Sign In tab.'
+                : status && !status.developerClaimed
+                  ? isUr
+                    ? 'ابھی کوئی ڈویلپر اکاؤنٹ نہیں بنا۔ "ڈویلپر اکاؤنٹ بنائیں" ٹیب میں جا کر پہلی بار اپنا اکاؤنٹ بنائیں۔'
+                    : 'No Developer account exists yet. Open First-Run Developer Setup to claim it.'
+                  : isUr
+                    ? 'اپنے ڈویلپر یوزرنیم اور پاس ورڈ کے ساتھ "سائن ان" ٹیب میں لاگ ان کریں۔'
+                    : 'Sign in using your Developer username and password in the Sign In tab.'}
+            </li>
+            <li>
+              <strong className="text-slate-800 dark:text-slate-200">{isUr ? 'نیا دکاندار (سائن اپ):' : 'New Shop Owner (Sign Up):'}</strong>{' '}
+              {isUr
+                ? '"سائن اپ (نیا کاروبار)" میں اپنی دکان کا نام، یوزرنیم اور پاس ورڈ درج کریں۔ ڈویلپر کے اجازت دینے کے بعد آپ دیگر فون اور لیپ ٹاپ کے لیے لنک کوڈ بنا سکیں گے۔'
+                : 'Open Sign Up (New Business), enter your shop name, username, and password. After the Developer allows your account, you can share a Link Code or QR.'}
+            </li>
+            <li>
+              <strong className="text-slate-800 dark:text-slate-200">{isUr ? 'اسٹاف / اضافی ڈیوائسز:' : 'Staff / Extra Devices:'}</strong>{' '}
+              {isUr
+                ? 'مین صارف سے لنک کوڈ لیں اور "لنک کوڈ سے ڈیوائس جوڑیں" استعمال کریں۔ آف لائن کی گئی ہر انٹری انٹرنیٹ آتے ہی خودکار طور پر سنک ہو جاتی ہے۔'
+                : 'Use Join with Link Code from the Main Owner. All entries save offline first and sync automatically in real time once back online.'}
+            </li>
+          </ul>
+        </div>
+
+        {/* Collapsible Live Server URL (crucial for APK / EXE / Static Hosting) */}
+        {showServerUrl && (
+          <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/25 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                {isUr ? 'لائیو سنک سرور URL (APK / EXE کے لیے)' : 'Live Sync Server URL (for APK / EXE / Remote Sync)'}
+              </p>
+              {serverReachable !== null && (
+                <span className={`text-[11px] font-semibold ${serverReachable ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'}`}>
+                  {serverReachable
+                    ? isUr
+                      ? 'سرور متصل ہے'
+                      : 'Server Connected'
+                    : isUr
+                      ? 'سرور نہیں ملا'
+                      : 'Server Unreachable'}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-amber-800 dark:text-amber-300/90">
+              {isUr
+                ? 'اگر آپ موبائل APK یا کمپیوٹر EXE استعمال کر رہے ہیں تو ملٹی ڈیوائس لاگ ان اور ریئل ٹائم سنک کے لیے اپنے لائیو ویب سرور کا URL (https://...) درج کریں۔ خالی چھوڑنے پر موجودہ ڈومین استعمال ہوگا۔'
+                : 'When running inside an Android APK or Windows EXE, enter your hosted web server URL (https://...) for multi-device login and real-time sync. Leave blank to use the current web domain.'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="url"
+                value={serverUrlInput}
+                onChange={(e) => setServerUrlInput(e.target.value)}
+                placeholder="https://your-live-server.example.com"
+                className="flex-1 min-w-[200px] rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveServerUrl()}
+                className="rounded-lg bg-teal-700 hover:bg-teal-800 px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                {isUr ? 'محفوظ اور ٹیسٹ کریں' : 'Save & Test'}
+              </button>
+              {serverUrlInput && (
+                <button
+                  type="button"
+                  onClick={handleResetServerUrl}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium"
+                >
+                  {isUr ? 'ری سیٹ' : 'Reset'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {errorMsg && (
           <div className="rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
@@ -737,7 +962,7 @@ export const ServerAuthPanel: React.FC = () => {
                 disabled={busy}
                 className="rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white whitespace-nowrap"
               >
-                {busy ? (isUr ? 'لنک ہو رہا ہے...' : 'Linking…') : (isUr ? 'ڈیوائس لنک کریں' : 'Link This Device')}
+                {busy ? (isUr ? 'لنک ہو رہا ہے...' : 'Linking…') : isUr ? 'ڈیوائس لنک کریں' : 'Link This Device'}
               </button>
             </div>
           </form>
@@ -746,9 +971,9 @@ export const ServerAuthPanel: React.FC = () => {
         {authTab === 'setup' && status && !status.developerClaimed && (
           <form onSubmit={handleDeveloperSetup} className="space-y-3 rounded-xl border border-teal-200 dark:border-teal-900 bg-teal-50/50 dark:bg-teal-950/20 p-4">
             <p className="text-xs text-slate-700 dark:text-slate-300">
-              No Developer account exists yet. Claim your one-time Super Admin login below (or configure{' '}
-              <code className="font-mono text-[11px]">DEV_ADMIN_USERNAME</code> and{' '}
-              <code className="font-mono text-[11px]">DEV_ADMIN_PASSWORD</code> in server secrets).
+              {isUr
+                ? 'ابھی کوئی ڈویلپر اکاؤنٹ موجود نہیں ہے۔ نیچے پہلی بار اپنا سپر ایڈمن (ڈویلپر) یوزرنیم اور پاس ورڈ بنائیں۔'
+                : 'No Developer account exists yet. Claim your one-time Super Admin login below (or configure DEV_ADMIN_USERNAME and DEV_ADMIN_PASSWORD in server secrets).'}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input
@@ -756,7 +981,7 @@ export const ServerAuthPanel: React.FC = () => {
                 required
                 value={setupUser}
                 onChange={(e) => setSetupUser(e.target.value)}
-                placeholder="Developer username (3+ chars)"
+                placeholder={isUr ? 'ڈویلپر یوزرنیم (کم از کم 3 حروف)' : 'Developer username (3+ chars)'}
                 autoComplete="username"
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               />
@@ -764,7 +989,7 @@ export const ServerAuthPanel: React.FC = () => {
                 type="text"
                 value={setupDisplay}
                 onChange={(e) => setSetupDisplay(e.target.value)}
-                placeholder="Display name"
+                placeholder={isUr ? 'ظاہری نام' : 'Display name'}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               />
               <input
@@ -773,7 +998,7 @@ export const ServerAuthPanel: React.FC = () => {
                 minLength={6}
                 value={setupPass}
                 onChange={(e) => setSetupPass(e.target.value)}
-                placeholder="Password (6+ chars)"
+                placeholder={isUr ? 'پاس ورڈ (کم از کم 6 حروف)' : 'Password (6+ chars)'}
                 autoComplete="new-password"
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               />
@@ -783,7 +1008,7 @@ export const ServerAuthPanel: React.FC = () => {
               disabled={busy}
               className="rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white"
             >
-              {busy ? 'Creating…' : 'Claim Developer Account'}
+              {busy ? (isUr ? 'تیار ہو رہا ہے...' : 'Creating…') : isUr ? 'ڈویلپر اکاؤنٹ بنائیں' : 'Claim Developer Account'}
             </button>
           </form>
         )}
@@ -795,7 +1020,7 @@ export const ServerAuthPanel: React.FC = () => {
               required
               value={loginUser}
               onChange={(e) => setLoginUser(e.target.value)}
-              placeholder="Username"
+              placeholder={isUr ? 'یوزرنیم (ڈویلپر یا صارف)' : 'Username (Developer or User)'}
               autoComplete="username"
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
             />
@@ -804,7 +1029,7 @@ export const ServerAuthPanel: React.FC = () => {
               required
               value={loginPass}
               onChange={(e) => setLoginPass(e.target.value)}
-              placeholder="Password"
+              placeholder={isUr ? 'پاس ورڈ' : 'Password'}
               autoComplete="current-password"
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
             />
@@ -813,7 +1038,7 @@ export const ServerAuthPanel: React.FC = () => {
               disabled={busy}
               className="rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white whitespace-nowrap"
             >
-              {busy ? 'Signing in…' : 'Sign In'}
+              {busy ? (isUr ? 'سائن ان ہو رہا ہے...' : 'Signing in…') : isUr ? 'سائن ان' : 'Sign In'}
             </button>
           </form>
         )}
@@ -826,21 +1051,21 @@ export const ServerAuthPanel: React.FC = () => {
                 required
                 value={regBizName}
                 onChange={(e) => setRegBizName(e.target.value)}
-                placeholder="Business / Shop Name"
+                placeholder={isUr ? 'کاروبار / دکان کا نام' : 'Business / Shop Name'}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               />
               <input
                 type="text"
                 value={regOwner}
                 onChange={(e) => setRegOwner(e.target.value)}
-                placeholder="Owner Name"
+                placeholder={isUr ? 'مالک کا نام' : 'Owner Name'}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               />
               <input
                 type="text"
                 value={regPhone}
                 onChange={(e) => setRegPhone(e.target.value)}
-                placeholder="Phone (optional)"
+                placeholder={isUr ? 'فون نمبر (اختیاری)' : 'Phone (optional)'}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono"
               />
             </div>
@@ -850,7 +1075,7 @@ export const ServerAuthPanel: React.FC = () => {
                 required
                 value={regUser}
                 onChange={(e) => setRegUser(e.target.value)}
-                placeholder="Admin Username (3+ chars)"
+                placeholder={isUr ? 'یوزرنیم (کم از کم 3 حروف)' : 'Admin Username (3+ chars)'}
                 autoComplete="username"
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               />
@@ -860,7 +1085,7 @@ export const ServerAuthPanel: React.FC = () => {
                 minLength={6}
                 value={regPass}
                 onChange={(e) => setRegPass(e.target.value)}
-                placeholder="Password (6+ chars)"
+                placeholder={isUr ? 'پاس ورڈ (کم از کم 6 حروف)' : 'Password (6+ chars)'}
                 autoComplete="new-password"
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               />
@@ -869,14 +1094,22 @@ export const ServerAuthPanel: React.FC = () => {
                 disabled={busy}
                 className="rounded-lg bg-slate-900 dark:bg-teal-700 hover:opacity-90 disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white whitespace-nowrap"
               >
-                {busy ? 'Submitting…' : 'Submit for Approval'}
+                {busy
+                  ? isUr
+                    ? 'جمع ہو رہا ہے...'
+                    : 'Submitting…'
+                  : isUr
+                    ? 'سائن اپ کریں (منظوری کے لیے)'
+                    : 'Sign Up for Approval'}
               </button>
             </div>
           </form>
         )}
 
         <p className="text-[11px] text-slate-500">
-          Sessions are kept securely in memory while this tab is open. Passwords are encrypted server-side with salted scrypt hashing.
+          {isUr
+            ? 'آپ کا ڈیٹا آف لائن بھی محفوظ رہتا ہے اور انٹرنیٹ آتے ہی خودکار طور پر باقی تمام ڈیوائسز سے سنک ہو جاتا ہے۔ تمام پاس ورڈز سرور پر محفوظ انداز میں انکرپٹ ہوتے ہیں۔'
+            : 'All records stay saved offline first and sync automatically when online. Passwords are encrypted server-side with salted scrypt hashing.'}
         </p>
       </div>
     );

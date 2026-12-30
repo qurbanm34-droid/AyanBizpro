@@ -44,6 +44,9 @@ jobs:
           rm -rf android
           npx cap add android
           npx cap sync android
+          if [ -d resources/android-res ]; then
+            cp -rf resources/android-res/* android/app/src/main/res/
+          fi
 
       - name: Build debug APK (with automatic fallback if plugin fails)
         shell: bash
@@ -55,6 +58,9 @@ jobs:
             rm -rf android
             npx cap add android
             npx cap sync android
+            if [ -d resources/android-res ]; then
+              cp -rf resources/android-res/* android/app/src/main/res/
+            fi
             chmod +x android/gradlew
             (cd android && ./gradlew assembleDebug --no-daemon)
           fi

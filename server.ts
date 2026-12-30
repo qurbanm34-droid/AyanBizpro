@@ -813,6 +813,11 @@ async function startServer() {
     });
   });
 
+  // Always return JSON for unmatched /api/* routes so clients never get HTML ("Unexpected token '<'")
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({error: 'API endpoint not found.'});
+  });
+
   if (!isProd) {
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({

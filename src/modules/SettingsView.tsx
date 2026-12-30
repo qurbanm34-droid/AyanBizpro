@@ -515,26 +515,47 @@ export const SettingsView: React.FC = () => {
           <ServerAuthPanel />
 
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-            <h3 className="text-sm font-semibold flex items-center gap-2"><Cloud className="w-4 h-4 text-teal-700" /> Google Sign-In & Real-Time Multi-Device Sync</h3>
+            <h3 className="text-sm font-semibold flex items-center gap-2">
+              <Cloud className="w-4 h-4 text-teal-700" />
+              {settings.language === 'ur'
+                ? 'Google سائن ان اور کلاؤڈ بیک اپ (اختیاری)'
+                : 'Google Sign-In & Cloud Backup (Optional)'}
+            </h3>
             {user ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="text-sm">
                   <p className="font-semibold flex items-center gap-1.5"><CheckCircle2 className="w-4 h-4 text-emerald-600" /> {user.email}</p>
-                  <p className="text-xs text-slate-500">Status: {syncState} · Device: {settings.deviceName}</p>
+                  <p className="text-xs text-slate-500">
+                    {settings.language === 'ur'
+                      ? `حالت: ${syncState} · آلہ: ${settings.deviceName}`
+                      : `Status: ${syncState} · Device: ${settings.deviceName}`}
+                  </p>
                 </div>
                 <div className="flex gap-2">
-                  <button type="button" onClick={pushAllLocalToCloud} className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white">Sync All Local Now</button>
-                  <button type="button" onClick={logout} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs"><LogOut className="w-3.5 h-3.5" /> Sign Out</button>
+                  <button type="button" onClick={pushAllLocalToCloud} className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white">
+                    {settings.language === 'ur' ? 'ابھی کلاؤڈ پر سنک کریں' : 'Sync All Local Now'}
+                  </button>
+                  <button type="button" onClick={logout} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs">
+                    <LogOut className="w-3.5 h-3.5" /> {settings.language === 'ur' ? 'سائن آؤٹ' : 'Sign Out'}
+                  </button>
                 </div>
               </div>
             ) : (
               <div className="space-y-2">
-                <p className="text-xs text-slate-500">Sign in with the same Google account on your PC and Mobile phone to automatically sync Stock, Khata, Invoices, Purchases, Expenses, Roznamcha, Diary & Deletes live.</p>
-                <button type="button" onClick={loginWithGoogle} className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white">Sign in with Google</button>
+                <p className="text-xs text-slate-500">
+                  {settings.language === 'ur'
+                    ? 'آف لائن ڈیٹا خودکار طور پر اس ڈیوائس میں محفوظ رہتا ہے اور انٹرنیٹ آتے ہی سنک ہو جاتا ہے۔ ویب براؤزر میں Google سائن ان استعمال کریں؛ APK اور EXE کے لیے اوپر دیا گیا "سائن ان / لنک کوڈ" سنک بہترین کام کرتا ہے۔'
+                    : 'All edits work offline first and sync automatically when online. Google Sign-In works best on authorized web browsers; for APK, EXE, and multi-user staff sync, use the Username / Password & Link Code panel above.'}
+                </p>
+                <button type="button" onClick={loginWithGoogle} className="rounded-lg bg-teal-700 hover:bg-teal-800 px-4 py-2 text-sm font-medium text-white">
+                  {settings.language === 'ur' ? 'Google سے سائن ان کریں' : 'Sign in with Google'}
+                </button>
               </div>
             )}
             <p className="text-[11px] text-slate-500 border-t border-slate-100 dark:border-slate-800 pt-2">
-              Note on SMS OTP: Phone/SMS authentication requires enabling the Phone provider inside Firebase Console → Authentication → Sign-in method. Google Sign-In is ready immediately.
+              {settings.language === 'ur'
+                ? 'اگر Google سائن ان میں auth/internal-error آئے تو اس کی وجہ Firebase Authorized Domains یا APK/EXE WebView/بلاک شدہ پاپ اپ ہوتا ہے۔ ایسی صورت میں اوپر یوزرنیم/پاس ورڈ اور لنک کوڈ والا ملٹی ڈیوائس سنک فوری استعمال کریں۔'
+                : 'Tip: If Google Sign-In shows auth/internal-error (common inside APK/EXE WebView, iframes, or unauthorized domains), use the built-in Username / Password & Link Code sync above instead.'}
             </p>
           </div>
 

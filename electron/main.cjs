@@ -64,7 +64,12 @@ function createWindow() {
     minWidth: 900,
     minHeight: 600,
     title: 'IPKbizpro — Israr Business',
-    icon: path.join(__dirname, '..', 'public', 'pwa-512x512.png'),
+    icon: path.join(
+      __dirname,
+      '..',
+      'public',
+      process.platform === 'win32' ? 'icon.ico' : 'pwa-512x512.png',
+    ),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

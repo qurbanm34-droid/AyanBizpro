@@ -15,10 +15,12 @@ import {
 import {
   auth,
   db,
+  formatGoogleAuthError,
   signInWithGoogle,
   signOutUser,
   testFirestoreConnection,
 } from '../lib/firebase';
+import {apiFetchJson} from '../utils/api';
 import type {
   AppSettingsState,
   AuditLog,
@@ -1563,23 +1565,25 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
 
         // Pull first so we merge remote changes before pushing (prevents offline devices from overwriting each other)
         if (direction === 'pull' || direction === 'both') {
-          const pullRes = await fetch('/api/sync/pull', {headers});
-          if (pullRes.status === 401) {
-            throw new Error('Session expired — please sign in again.');
-          }
-          if (!pullRes.ok) {
-            const errBody = await pullRes.json().catch(() => ({})) as {error?: string};
-            throw new Error(errBody.error || 'Sync pull failed.');
-          }
-          const pullJson = (await pullRes.json()) as {
+          const pullRes = await apiFetchJson<{
             business?: ServerBusinessInfo;
             snapshot?: {business?: BusinessProfile | null; bundle?: BusinessDataBundle | null} | null;
             devices?: ServerDeviceInfo[];
-          };
-          if (pullJson.business) setServerBusiness(pullJson.business);
-          if (Array.isArray(pullJson.devices)) setServerDevices(pullJson.devices);
+          }>('/api/sync/pull', {headers}, settings.language);
+          if (pullRes.status === 401) {
+            throw new Error(
+              settings.language === 'ur'
+                ? 'سیشن ختم ہو گیا — براہ کرم دوبارہ سائن ان کریں۔'
+                : 'Session expired — please sign in again.',
+            );
+          }
+          if (!pullRes.ok) {
+            throw new Error(pullRes.error || (settings.language === 'ur' ? 'سنک پل ناکام ہو گیا۔' : 'Sync pull failed.'));
+          }
+          if (pullRes.data.business) setServerBusiness(pullRes.data.business);
+          if (Array.isArray(pullRes.data.devices)) setServerDevices(pullRes.data.devices);
 
-          const remoteBundle = pullJson.snapshot?.bundle;
+          const remoteBundle = pullRes.data.snapshot?.bundle;
           if (remoteBundle && typeof remoteBundle === 'object') {
             const localId = activeBusinessRef.current.id;
             const localBundle = allBundlesRef.current[localId] || createEmptyBundle(localId);
@@ -1593,22 +1597,24 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
           const biz = activeBusinessRef.current;
           const queued = await getQueuedSyncItems();
           const bundleToPush = mergedBundle || allBundlesRef.current[biz.id];
-          const pushRes = await fetch('/api/sync/push', {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              business: biz,
-              bundle: bundleToPush,
-              deviceId: settings.deviceId,
-              deviceName: settings.deviceName,
-            }),
-          });
+          const pushRes = await apiFetchJson<{devices?: ServerDeviceInfo[]}>(
+            '/api/sync/push',
+            {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                business: biz,
+                bundle: bundleToPush,
+                deviceId: settings.deviceId,
+                deviceName: settings.deviceName,
+              }),
+            },
+            settings.language,
+          );
           if (!pushRes.ok) {
-            const errBody = await pushRes.json().catch(() => ({})) as {error?: string};
-            throw new Error(errBody.error || 'Sync push failed.');
+            throw new Error(pushRes.error || (settings.language === 'ur' ? 'سنک پش ناکام ہو گیا۔' : 'Sync push failed.'));
           }
-          const pushJson = (await pushRes.json()) as {devices?: ServerDeviceInfo[]};
-          if (Array.isArray(pushJson.devices)) setServerDevices(pushJson.devices);
+          if (Array.isArray(pushRes.data.devices)) setServerDevices(pushRes.data.devices);
           for (const q of queued) {
             await clearQueuedSyncItem(q.id);
           }
@@ -1890,11 +1896,16 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
   const loginWithGoogle = useCallback(async () => {
     try {
       await signInWithGoogle();
-      notify('Signed in with Google — Cloud sync enabled', 'success');
+      notify(
+        settings.language === 'ur'
+          ? 'گوگل سے سائن ان ہو گیا — کلاؤڈ سنک فعال ہے'
+          : 'Signed in with Google — Cloud sync enabled',
+        'success',
+      );
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Google Sign-In failed', 'error');
+      notify(formatGoogleAuthError(err, settings.language), 'error');
     }
-  }, [notify]);
+  }, [notify, settings.language]);
 
   const logout = useCallback(async () => {
     await signOutUser();

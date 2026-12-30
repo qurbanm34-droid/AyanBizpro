@@ -14,7 +14,7 @@
     "package.json"
   ],
   "win": {
-    "icon": "public/pwa-512x512.png",
+    "icon": "public/icon.ico",
     "target": [
       {
         "target": "portable",
