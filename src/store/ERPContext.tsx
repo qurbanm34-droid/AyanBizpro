@@ -65,6 +65,12 @@ import {
   type FolderSyncMode,
 } from '../utils/folderSync';
 import {createDefaultBusiness, createDefaultSettings, createEmptyBundle} from './defaults';
+import {
+  ROLE_PERMISSIONS,
+  resolveEffectivePermissions,
+  type RolePermissions,
+} from '../config/permissions';
+export {ROLE_PERMISSIONS, type RolePermissions};
 
 export interface ServerUserInfo {
   id: string;
@@ -73,6 +79,7 @@ export interface ServerUserInfo {
   role: 'developer' | 'admin' | 'staff';
   staffRole: StaffRole;
   businessId: string | null;
+  permissions?: Partial<RolePermissions>;
 }
 
 export interface ServerBusinessInfo {
@@ -82,6 +89,7 @@ export interface ServerBusinessInfo {
   phone?: string;
   status: 'pending' | 'approved' | 'suspended';
   maxUsers: number;
+  joinCode?: string;
 }
 
 export interface ServerDeviceInfo {
@@ -98,29 +106,24 @@ const STORAGE_AUTO_BACKUP = 'ipkbizpro_rolling_auto_backup';
 const STORAGE_MANUAL_BACKUPS = 'ipkbizpro_manual_backups';
 const EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
 
-interface RolePermissions {
-  canSell: boolean;
-  canEditStock: boolean;
-  canEditKhata: boolean;
-  canViewReports: boolean;
-  canManageSettings: boolean;
-  canDelete: boolean;
-}
-
-export const ROLE_PERMISSIONS: Record<StaffRole, RolePermissions> = {
-  Owner: {canSell: true, canEditStock: true, canEditKhata: true, canViewReports: true, canManageSettings: true, canDelete: true},
-  Manager: {canSell: true, canEditStock: true, canEditKhata: true, canViewReports: true, canManageSettings: false, canDelete: true},
-  Salesperson: {canSell: true, canEditStock: false, canEditKhata: true, canViewReports: false, canManageSettings: false, canDelete: false},
-  'Stock Manager': {canSell: false, canEditStock: true, canEditKhata: false, canViewReports: true, canManageSettings: false, canDelete: false},
-  Accountant: {canSell: false, canEditStock: false, canEditKhata: true, canViewReports: true, canManageSettings: false, canDelete: false},
-};
-
 export type SyncState = 'local' | 'syncing' | 'synced' | 'error';
+
+export interface NavFocus {
+  partyId?: string;
+  partyKind?: 'customer' | 'supplier';
+  date?: string;
+  search?: string;
+  billRef?: string;
+  tab?: string;
+}
 
 interface ERPContextValue {
   // Navigation & Global
   activeModule: ModuleId;
   setActiveModule: (m: ModuleId) => void;
+  navFocus: NavFocus | null;
+  navigateTo: (m: ModuleId, focus?: NavFocus) => void;
+  clearNavFocus: () => void;
   globalSearch: string;
   setGlobalSearch: (s: string) => void;
   toast: {message: string; tone: 'info' | 'success' | 'error'} | null;
@@ -248,6 +251,12 @@ function safeWriteJson(key: string, value: unknown) {
 
 export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) => {
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [navFocus, setNavFocus] = useState<NavFocus | null>(null);
+  const navigateTo = useCallback((m: ModuleId, focus?: NavFocus) => {
+    setNavFocus(focus || null);
+    setActiveModule(m);
+  }, []);
+  const clearNavFocus = useCallback(() => setNavFocus(null), []);
   const [globalSearch, setGlobalSearch] = useState('');
   const [toast, setToast] = useState<{message: string; tone: 'info' | 'success' | 'error'} | null>(null);
 
@@ -454,6 +463,17 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
   }, [allBundles, activeBusiness.id, settings.deviceName]);
 
   const activeStaff = useMemo<StaffMember>(() => {
+    if (serverUser) {
+      return {
+        id: serverUser.id,
+        businessId: activeBusiness.id,
+        name: serverUser.displayName?.trim() || serverUser.username,
+        role: serverUser.staffRole || (serverUser.role === 'developer' || serverUser.role === 'admin' ? 'Owner' : 'Salesperson'),
+        phone: '',
+        active: true,
+        createdAt: new Date().toISOString(),
+      };
+    }
     return (
       data.staff.find((s) => s.id === settings.activeStaffId) ||
       data.staff[0] || {
@@ -466,9 +486,12 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
         createdAt: new Date().toISOString(),
       }
     );
-  }, [data.staff, settings.activeStaffId, activeBusiness]);
+  }, [serverUser, data.staff, settings.activeStaffId, activeBusiness]);
 
-  const permissions = ROLE_PERMISSIONS[activeStaff.role] || ROLE_PERMISSIONS.Owner;
+  const permissions = useMemo<RolePermissions>(
+    () => resolveEffectivePermissions(activeStaff.role, serverUser?.role, serverUser?.permissions),
+    [activeStaff.role, serverUser?.role, serverUser?.permissions],
+  );
 
   // Helpers to push single docs to Firestore when signed in
   const syncBusinessDoc = useCallback(
@@ -1121,6 +1144,8 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
         id: dayInput.date,
         businessId: activeBusiness.id,
         calculatedSale,
+        actor: activeStaff.name,
+        deviceName: settings.deviceName,
         updatedAt: new Date().toISOString(),
       };
       mutateBundle(activeBusiness.id, (b) => {
@@ -1134,7 +1159,7 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
       logAudit('SAVE_ROZNAMCHA', 'Roznamcha', `${next.date} · Sale = ${calculatedSale}`);
       notify(`Roznamcha saved for ${next.date}`, 'success');
     },
-    [activeBusiness.id, mutateBundle, syncRecordDoc, logAudit, notify],
+    [activeBusiness.id, activeStaff.name, settings.deviceName, mutateBundle, syncRecordDoc, logAudit, notify],
   );
 
   const upsertDiaryNote = useCallback(
@@ -1144,6 +1169,8 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
         ...note,
         id: note.id || makeId('dry'),
         businessId: activeBusiness.id,
+        actor: note.actor || activeStaff.name,
+        deviceName: note.deviceName || settings.deviceName,
         createdAt: now,
       };
       mutateBundle(activeBusiness.id, (b) => {
@@ -1151,9 +1178,10 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
         return {...b, diary: exists ? b.diary.map((d) => (d.id === next.id ? next : d)) : [next, ...b.diary]};
       });
       void syncRecordDoc(activeBusiness.id, 'diary', next.id, next);
+      logAudit('SAVE_DIARY', 'Diary', `${next.date} · ${next.title}`);
       notify('Diary entry saved', 'success');
     },
-    [activeBusiness.id, mutateBundle, syncRecordDoc, notify],
+    [activeBusiness.id, activeStaff.name, settings.deviceName, mutateBundle, syncRecordDoc, logAudit, notify],
   );
 
   const upsertStaff = useCallback(
@@ -1176,6 +1204,15 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
 
   const softDelete = useCallback(
     (entityType: TrashItem['entityType'], id: string) => {
+      if (!permissions.canDelete) {
+        notify(
+          settings.language === 'ur'
+            ? 'آپ کو ریکارڈ حذف کرنے کی اجازت نہیں ہے۔ مین یوزر سے اجازت لیں۔'
+            : 'Permission denied: Main user has not allowed you to delete records.',
+          'error',
+        );
+        return;
+      }
       const now = new Date().toISOString();
       mutateBundle(activeBusiness.id, (b) => {
         let removed: Record<string, unknown> | undefined;
@@ -1242,11 +1279,20 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
       logAudit('SOFT_DELETE', 'Recycle Bin', `Moved ${entityType}:${id} to Trash`);
       notify('Moved to Recycle Bin', 'info');
     },
-    [activeBusiness.id, activeStaff.name, activeStaff.role, settings.deviceName, mutateBundle, deleteRecordDoc, syncRecordDoc, logAudit, notify],
+    [permissions.canDelete, settings.language, activeBusiness.id, activeStaff.name, activeStaff.role, settings.deviceName, mutateBundle, deleteRecordDoc, syncRecordDoc, logAudit, notify],
   );
 
   const restoreFromTrash = useCallback(
     (trashId: string) => {
+      if (!permissions.canRestoreTrash) {
+        notify(
+          settings.language === 'ur'
+            ? 'آپ کو حذف شدہ آئٹم بحال کرنے کی اجازت نہیں ہے۔ صرف مین یوزر یا اجازت یافتہ یوزر بحال کر سکتا ہے۔'
+            : 'Permission denied: Only the main user or authorized staff can restore deleted items.',
+          'error',
+        );
+        return;
+      }
       mutateBundle(activeBusiness.id, (b) => {
         const t = b.trash.find((x) => x.id === trashId);
         if (!t) return b;
@@ -1262,18 +1308,28 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
         return next;
       });
       logAudit('RESTORE_TRASH', 'Recycle Bin', `Restored item ${trashId}`);
-      notify('Item restored from Recycle Bin', 'success');
+      notify(settings.language === 'ur' ? 'آئٹم ری سائیکل بن سے بحال کر دیا گیا' : 'Item restored from Recycle Bin', 'success');
     },
-    [activeBusiness.id, mutateBundle, deleteRecordDoc, logAudit, notify],
+    [permissions.canRestoreTrash, settings.language, activeBusiness.id, mutateBundle, deleteRecordDoc, logAudit, notify],
   );
 
   const permanentlyDeleteTrash = useCallback(
     (trashId: string) => {
+      if (!permissions.canPermanentDelete) {
+        notify(
+          settings.language === 'ur'
+            ? 'آپ کو مستقل حذف کرنے کی اجازت نہیں ہے۔ مین یوزر سے اجازت لیں۔'
+            : 'Permission denied: Only the main user or authorized staff can permanently delete items.',
+          'error',
+        );
+        return;
+      }
       mutateBundle(activeBusiness.id, (b) => ({...b, trash: b.trash.filter((x) => x.id !== trashId)}));
       void deleteRecordDoc(activeBusiness.id, 'trash', trashId);
-      notify('Permanently removed', 'info');
+      logAudit('PERMANENT_DELETE', 'Recycle Bin', `Permanently removed trash item ${trashId}`);
+      notify(settings.language === 'ur' ? 'آئٹم مکمل طور پر حذف ہو گیا' : 'Permanently removed', 'info');
     },
-    [activeBusiness.id, mutateBundle, deleteRecordDoc, notify],
+    [permissions.canPermanentDelete, settings.language, activeBusiness.id, mutateBundle, deleteRecordDoc, logAudit, notify],
   );
 
   const addEscrowEntry = useCallback(
@@ -1876,6 +1932,9 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
   const value: ERPContextValue = {
     activeModule,
     setActiveModule,
+    navFocus,
+    navigateTo,
+    clearNavFocus,
     globalSearch,
     setGlobalSearch,
     toast,

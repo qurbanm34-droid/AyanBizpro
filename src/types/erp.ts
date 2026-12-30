@@ -267,6 +267,8 @@ export interface RoznamchaDay {
   extraExpenses: number; // salary / extra — excluded from reducing shop sale
   note: string;
   calculatedSale: number;
+  actor?: string;
+  deviceName?: string;
   updatedAt: string;
 }
 
@@ -280,6 +282,8 @@ export interface DiaryNote {
   photoDataUrl?: string;
   reminderDate?: string;
   completed: boolean;
+  actor?: string;
+  deviceName?: string;
   createdAt: string;
 }
 

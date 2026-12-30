@@ -1,13 +1,45 @@
 import * as XLSX from 'xlsx';
 
+function safeFilePart(name: string): string {
+  return name.replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, '_').slice(0, 80) || 'Export';
+}
+
+function safeSheetName(name: string): string {
+  return (name.replace(/[\\/?*[\]:]+/g, '_').trim() || 'Sheet1').slice(0, 31);
+}
+
 export function exportToExcel(filename: string, sheets: {name: string; rows: Record<string, unknown>[]}[]) {
   const wb = XLSX.utils.book_new();
+  const usedNames = new Set<string>();
   for (const sheet of sheets) {
+    let sName = safeSheetName(sheet.name);
+    let idx = 2;
+    while (usedNames.has(sName)) {
+      const suffix = `_${idx++}`;
+      sName = `${safeSheetName(sheet.name).slice(0, 31 - suffix.length)}${suffix}`;
+    }
+    usedNames.add(sName);
     const safeRows = sheet.rows.length > 0 ? sheet.rows : [{Info: 'No records'}];
     const ws = XLSX.utils.json_to_sheet(safeRows);
-    XLSX.utils.book_append_sheet(wb, ws, sheet.name.slice(0, 31));
+    XLSX.utils.book_append_sheet(wb, ws, sName);
   }
-  XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
+  const cleanName = safeFilePart(filename.replace(/\.xlsx$/i, ''));
+  XLSX.writeFile(wb, `${cleanName}.xlsx`);
+}
+
+export function triggerPrint(pdfTitle?: string) {
+  if (typeof window === 'undefined') return;
+  const prevTitle = document.title;
+  if (pdfTitle) {
+    document.title = safeFilePart(pdfTitle);
+    const restore = () => {
+      document.title = prevTitle;
+      window.removeEventListener('afterprint', restore);
+    };
+    window.addEventListener('afterprint', restore);
+    setTimeout(restore, 4000);
+  }
+  window.print();
 }
 
 export function downloadJsonFile(filename: string, data: unknown) {

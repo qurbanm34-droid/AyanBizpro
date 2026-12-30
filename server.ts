@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {
+  generateJoinCode,
   hashPassword,
   isEnvDevConfigured,
   loadDb,
@@ -12,6 +13,7 @@ import {
   publicUser,
   sanitizeString,
   sanitizeUsername,
+  sanitizePermissions,
   saveDb,
   signSession,
   verifyPassword,
@@ -375,6 +377,7 @@ async function startServer() {
       phone,
       status: 'pending' as BusinessApprovalStatus,
       maxUsers: 5,
+      joinCode: generateJoinCode(),
       createdAt: now,
       updatedAt: now,
     };
@@ -470,6 +473,10 @@ async function startServer() {
     const s = req.session!;
     const db = loadDb();
     const biz = s.businessId ? db.businesses.find((b) => b.id === s.businessId) || null : null;
+    if (biz && !biz.joinCode) {
+      biz.joinCode = generateJoinCode();
+      saveDb(db);
+    }
     res.json({
       user: {
         id: s.sub,
@@ -483,10 +490,95 @@ async function startServer() {
     });
   });
 
+  // Join an existing approved business using the Main User's Link Code (for linking phones / laptops)
+  app.post('/api/auth/join-business', (req, res) => {
+    const rawCode = typeof req.body?.joinCode === 'string' ? req.body.joinCode.trim().toUpperCase() : '';
+    const displayName = sanitizeString(req.body?.displayName, 80);
+    const deviceName = sanitizeString(req.body?.deviceName, 80) || 'Linked Device';
+    const deviceId = sanitizeString(req.body?.deviceId, 80) || makeServerId('dv');
+    const username = sanitizeUsername(req.body?.username);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!rawCode || !displayName || username.length < 3 || password.length < 6) {
+      return res.status(400).json({error: 'Provide Link Code, your Name, Username (3+ chars), and Password (6+ chars).'});
+    }
+    const db = loadDb();
+    const biz = db.businesses.find((b) => (b.joinCode || '').toUpperCase() === rawCode);
+    if (!biz) {
+      return res.status(404).json({error: 'Invalid Link Code. Ask the Main User (Admin) for the correct code.'});
+    }
+    if (biz.status !== 'approved') {
+      return res.status(403).json({error: 'This business is not approved or is currently blocked by the Developer.'});
+    }
+    const existingCount = db.users.filter((u) => u.businessId === biz.id).length;
+    if (existingCount >= biz.maxUsers) {
+      return res.status(403).json({error: `Device/user limit reached (${biz.maxUsers}). Ask the Developer to increase seats.`});
+    }
+    if (db.users.some((u) => u.username === username)) {
+      return res.status(409).json({error: 'Username is already taken. Choose another username.'});
+    }
+    const now = new Date().toISOString();
+    const {hash, salt} = hashPassword(password);
+    const staffUser = {
+      id: makeServerId('usr'),
+      username,
+      displayName,
+      passwordHash: hash,
+      salt,
+      role: 'staff' as const,
+      staffRole: 'Salesperson' as const,
+      businessId: biz.id,
+      active: true,
+      createdAt: now,
+    };
+    db.users.push(staffUser);
+    const devList = db.devices[biz.id] || [];
+    const devRec = {deviceId, deviceName, username, lastSeenAt: now};
+    const idx = devList.findIndex((d) => d.deviceId === deviceId);
+    if (idx >= 0) devList[idx] = devRec;
+    else devList.unshift(devRec);
+    db.devices[biz.id] = devList.slice(0, 50);
+    saveDb(db);
+    const token = signSession({
+      sub: staffUser.id,
+      username: staffUser.username,
+      displayName: staffUser.displayName,
+      role: staffUser.role,
+      staffRole: staffUser.staffRole,
+      businessId: biz.id,
+    });
+    return res.status(201).json({
+      token,
+      user: publicUser(staffUser),
+      business: biz,
+      devices: db.devices[biz.id],
+    });
+  });
+
+  // Regenerate a business's Device Link Code (Admin or Developer)
+  app.post('/api/admin/business/regenerate-code', requireAuth, requireRole(['admin', 'developer']), (req: AuthRequest, res) => {
+    const s = req.session!;
+    const targetBizId = s.role === 'developer' && typeof req.body?.businessId === 'string'
+      ? req.body.businessId
+      : s.businessId;
+    if (!targetBizId) return res.status(400).json({error: 'Business ID required.'});
+    const db = loadDb();
+    const biz = db.businesses.find((b) => b.id === targetBizId);
+    if (!biz) return res.status(404).json({error: 'Business not found.'});
+    biz.joinCode = generateJoinCode();
+    biz.updatedAt = new Date().toISOString();
+    saveDb(db);
+    res.json({business: biz, joinCode: biz.joinCode});
+  });
+
   // Developer routes (Approve/Allow Businesses & create Business Admin accounts)
   app.get('/api/dev/businesses', requireAuth, requireRole(['developer']), (_req, res) => {
     const db = loadDb();
+    let changed = false;
     const list = db.businesses.map((b) => {
+      if (!b.joinCode) {
+        b.joinCode = generateJoinCode();
+        changed = true;
+      }
       const members = db.users.filter((u) => u.businessId === b.id);
       const syncMeta = db.syncData[b.id];
       const devices = db.devices[b.id] || [];
@@ -498,6 +590,7 @@ async function startServer() {
         lastSyncAt: syncMeta?.updatedAt || null,
       };
     });
+    if (changed) saveDb(db);
     res.json({businesses: list});
   });
 
@@ -523,6 +616,7 @@ async function startServer() {
       phone,
       status: 'approved' as BusinessApprovalStatus,
       maxUsers,
+      joinCode: generateJoinCode(),
       createdAt: now,
       updatedAt: now,
     };
@@ -614,6 +708,7 @@ async function startServer() {
       staffRole,
       businessId: targetBizId,
       active: true,
+      permissions: sanitizePermissions(req.body?.permissions),
       createdAt: new Date().toISOString(),
     };
     db.users.push(staffUser);
@@ -635,6 +730,14 @@ async function startServer() {
     const allowedStaffRoles: StaffRoleName[] = ['Owner', 'Manager', 'Salesperson', 'Stock Manager', 'Accountant'];
     if (allowedStaffRoles.includes(req.body?.staffRole)) {
       target.staffRole = req.body.staffRole;
+      // If role changed and explicit permissions weren't sent, keep existing or reset if requested
+      if (req.body?.resetPermissions === true) {
+        target.permissions = undefined;
+      }
+    }
+    if (req.body?.permissions !== undefined && target.role !== 'developer' && target.role !== 'admin') {
+      const cleaned = sanitizePermissions(req.body.permissions);
+      target.permissions = cleaned;
     }
     if (typeof req.body?.password === 'string' && req.body.password.length >= 6) {
       const {hash, salt} = hashPassword(req.body.password);

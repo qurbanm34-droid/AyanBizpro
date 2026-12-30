@@ -84,12 +84,21 @@ h1, h2, h3, .font-display {
 /* Print Styles for A4 Barcode Stickers, Receipts & Reports */
 @media print {
   @page {
-    margin: 6mm;
+    size: A4 portrait;
+    margin: 4mm;
   }
 
   body {
     background: #ffffff !important;
     color: #000000 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
   }
 
   .no-print {
@@ -107,11 +116,30 @@ h1, h2, h3, .font-display {
     margin: 0 !important;
     width: 100% !important;
     max-width: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .print-sheet tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-sheet thead {
+    display: table-header-group;
   }
 
   .sticker-cell {
     break-inside: avoid;
     page-break-inside: avoid;
+    overflow: hidden;
+  }
+
+  .sticker-cell svg {
+    display: block;
+    max-width: 100% !important;
+    height: auto !important;
   }
 }
 

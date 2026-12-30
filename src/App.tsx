@@ -23,6 +23,7 @@ import {
   CloudOff,
 } from 'lucide-react';
 import {ERPProvider, useERP} from './store/ERPContext';
+import {APP_BRAND} from './config/branding';
 import {ErrorBoundary} from './components/ErrorBoundary';
 import {AppLockScreen} from './components/AppLockScreen';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAComponents';
@@ -70,6 +71,7 @@ const AppShell: React.FC = () => {
   const {
     activeModule,
     setActiveModule,
+    navigateTo,
     settings,
     updateSettings,
     activeBusiness,
@@ -90,6 +92,16 @@ const AppShell: React.FC = () => {
   const [alertsOpen, setAlertsOpen] = useState(false);
 
   const lang = settings.language;
+
+  React.useEffect(() => {
+    try {
+      if (new URLSearchParams(window.location.search).get('joinCode')) {
+        navigateTo('settings', {tab: 'sync'});
+      }
+    } catch {
+      // ignore
+    }
+  }, [navigateTo]);
 
   const alerts = useMemo(() => {
     const list: {title: string; detail: string; module: ModuleId}[] = [];
@@ -147,12 +159,14 @@ const AppShell: React.FC = () => {
       <aside className="no-print hidden md:flex md:w-60 md:flex-col md:fixed md:inset-y-0 border-e border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 z-30">
         <div className="h-14 px-4 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
           <button type="button" onClick={() => setActiveModule('dashboard')} className="flex items-center gap-2.5 min-w-0">
-            {activeBusiness.logoDataUrl ? (
-              <img src={activeBusiness.logoDataUrl} alt={activeBusiness.name} className="w-7 h-7 rounded-lg object-cover shrink-0" />
-            ) : (
-              <img src="/icon.svg" alt="IPKbizpro" className="w-7 h-7 rounded-lg shrink-0" />
-            )}
-            <span className="font-display font-extrabold text-base tracking-tight truncate whitespace-nowrap">IPKbizpro</span>
+            <img
+              src={APP_BRAND.logoUrl}
+              alt={APP_BRAND.name}
+              className="w-8 h-8 rounded-lg object-contain shrink-0"
+            />
+            <span className="font-display font-extrabold text-base tracking-tight truncate whitespace-nowrap">
+              {APP_BRAND.name}
+            </span>
           </button>
         </div>
 
@@ -193,14 +207,24 @@ const AppShell: React.FC = () => {
 
         <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
           <PWAInstallButton lang={lang} compact />
-          {serverUser && (
+          {serverUser ? (
             <button
               type="button"
-              onClick={() => setActiveModule('settings')}
-              className="w-full flex items-center justify-between gap-2 text-xs text-teal-700 dark:text-teal-400 px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 truncate"
+              onClick={() => navigateTo('settings', {tab: 'sync'})}
+              className="w-full flex items-center justify-between gap-2 text-xs text-teal-700 dark:text-teal-400 px-2 py-1.5 rounded-lg bg-teal-50/70 dark:bg-teal-950/40 hover:bg-teal-100 dark:hover:bg-teal-900/50 truncate"
             >
-              <span className="truncate font-mono">{serverUser.username} ({serverUser.role})</span>
+              <span className="truncate font-mono">
+                {serverUser.displayName || serverUser.username} ({serverUser.role})
+              </span>
               {pendingSyncCount > 0 && <span className="font-mono text-[10px] text-amber-600 shrink-0">{pendingSyncCount}q</span>}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigateTo('settings', {tab: 'sync'})}
+              className="w-full flex items-center justify-center gap-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white px-3 py-2 text-xs font-medium whitespace-nowrap"
+            >
+              <span>{lang === 'ur' ? 'اکاؤنٹ / ڈیوائس لنک' : 'Login & Link Devices'}</span>
             </button>
           )}
           {user ? (
@@ -236,7 +260,11 @@ const AppShell: React.FC = () => {
               className="md:hidden shrink-0"
               aria-label="Home"
             >
-              <img src="/icon.svg" alt="IPKbizpro" className="w-7 h-7 rounded-lg" />
+              <img
+                src={APP_BRAND.logoUrl}
+                alt={APP_BRAND.name}
+                className="w-8 h-8 rounded-lg object-contain"
+              />
             </button>
             <h1 className="text-base font-bold tracking-tight truncate whitespace-nowrap">
               {moduleLabel(activeModule, lang)}

@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {QRCodeSVG} from 'qrcode.react';
 import {
   Cloud,
@@ -66,9 +66,28 @@ export const SettingsView: React.FC = () => {
     removeEscrowEntry,
     setIsLocked,
     notify,
+    navFocus,
+    clearNavFocus,
   } = useERP();
 
-  const [tab, setTab] = useState<'business' | 'prefs' | 'security' | 'sync' | 'audit'>('business');
+  const [tab, setTab] = useState<'business' | 'prefs' | 'security' | 'sync' | 'audit'>(() => {
+    try {
+      if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('joinCode')) {
+        return 'sync';
+      }
+    } catch {
+      // ignore
+    }
+    return 'business';
+  });
+
+  useEffect(() => {
+    if (!navFocus) return;
+    if (navFocus.tab === 'business' || navFocus.tab === 'prefs' || navFocus.tab === 'security' || navFocus.tab === 'sync' || navFocus.tab === 'audit') {
+      setTab(navFocus.tab);
+    }
+    clearNavFocus();
+  }, [navFocus, clearNavFocus]);
   const [newBizName, setNewBizName] = useState('');
   const [pinDraft, setPinDraft] = useState('');
   const [staffName, setStaffName] = useState('');
@@ -101,7 +120,10 @@ export const SettingsView: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => updateBusiness(activeBusiness.id, {logoDataUrl: String(reader.result)});
+    reader.onload = () => {
+      updateBusiness(activeBusiness.id, {logoDataUrl: String(reader.result)});
+      notify(settings.language === 'ur' ? 'کاروبار کا لوگو محفوظ ہو گیا' : 'Business logo saved', 'success');
+    };
     reader.readAsDataURL(file);
   };
 
@@ -186,11 +208,11 @@ export const SettingsView: React.FC = () => {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
         {([
-          ['business', 'Business Profiles'],
-          ['prefs', 'Language, Scale & Rules'],
-          ['security', 'App Lock & Staff Roles'],
-          ['sync', 'Login, Sync & Backup'],
-          ['audit', 'Audit Logs'],
+          ['business', settings.language === 'ur' ? 'کاروبار' : 'Business Profiles'],
+          ['prefs', settings.language === 'ur' ? 'زبان اور اصول' : 'Language, Scale & Rules'],
+          ['security', settings.language === 'ur' ? 'لاک اور اسٹاف' : 'App Lock & Staff Roles'],
+          ['sync', settings.language === 'ur' ? 'ڈویلپر / ڈیوائس لنک اور سنک' : 'Accounts, Dev & Device Link'],
+          ['audit', settings.language === 'ur' ? 'آڈٹ لاگز' : 'Audit Logs'],
         ] as const).map(([id, label]) => (
           <button key={id} type="button" onClick={() => setTab(id)} className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${tab === id ? 'bg-white dark:bg-slate-900 shadow-sm' : 'text-slate-600 dark:text-slate-300'}`}>
             {label}
@@ -202,9 +224,17 @@ export const SettingsView: React.FC = () => {
         <div className="space-y-4">
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-semibold text-sm">Multi-Business Switcher ({businesses.length})</h3>
+              <h3 className="font-semibold text-sm">
+                {settings.language === 'ur' ? `کاروباری پروفائلز (${businesses.length})` : `Multi-Business Switcher (${businesses.length})`}
+              </h3>
               <div className="flex gap-2">
-                <input type="text" value={newBizName} onChange={(e) => setNewBizName(e.target.value)} placeholder="New business name" className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs" />
+                <input
+                  type="text"
+                  value={newBizName}
+                  onChange={(e) => setNewBizName(e.target.value)}
+                  placeholder={settings.language === 'ur' ? 'نئے کاروبار کا نام' : 'New business name'}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs"
+                />
                 <button
                   type="button"
                   onClick={() => {
@@ -229,7 +259,7 @@ export const SettingsView: React.FC = () => {
                   }}
                   className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Add
+                  <Plus className="w-3.5 h-3.5" /> {settings.language === 'ur' ? 'شامل کریں' : 'Add'}
                 </button>
               </div>
             </div>
@@ -239,57 +269,100 @@ export const SettingsView: React.FC = () => {
                   key={b.id}
                   type="button"
                   onClick={() => switchBusiness(b.id)}
-                  className={`rounded-lg border px-3 py-2 text-xs font-medium ${b.id === activeBusiness.id ? 'border-teal-700 bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-300' : 'border-slate-200 dark:border-slate-700'}`}
+                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${b.id === activeBusiness.id ? 'border-teal-700 bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-300' : 'border-slate-200 dark:border-slate-700'}`}
                 >
-                  {b.name} {b.archived ? '(Archived)' : ''}
+                  {b.logoDataUrl && (
+                    <img src={b.logoDataUrl} alt={b.name} className="w-4 h-4 rounded object-cover" />
+                  )}
+                  <span>{b.name} {b.archived ? (settings.language === 'ur' ? '(محفوظ شدہ)' : '(Archived)') : ''}</span>
                 </button>
               ))}
             </div>
           </div>
 
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* Business Owner's Own Logo Upload with Live Preview & Remove */}
+            <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/40 p-3">
+              <div className="flex items-center gap-3">
+                {activeBusiness.logoDataUrl ? (
+                  <img
+                    src={activeBusiness.logoDataUrl}
+                    alt={activeBusiness.name}
+                    className="w-14 h-14 rounded-xl object-contain bg-white border border-slate-200 p-1 shrink-0"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-xl border border-dashed border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 flex items-center justify-center text-[10px] text-slate-400 text-center px-1 shrink-0">
+                    {settings.language === 'ur' ? 'کوئی لوگو نہیں' : 'No Logo'}
+                  </div>
+                )}
+                <div>
+                  <p className="text-xs font-semibold">
+                    {settings.language === 'ur' ? 'کاروبار / دکان کا لوگو' : 'Business / Shop Logo'}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {settings.language === 'ur'
+                      ? 'یہ لوگو آپ کی رسیدوں، رپورٹس، روزنامچہ اور PDF پر IPKbizpro ایپ لوگو کے ساتھ پرنٹ ہوگا۔'
+                      : 'Printed alongside the IPKbizpro app logo on your Receipts, Reports, Cashbook, and PDFs.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-teal-700 hover:opacity-90 px-3 py-2 text-xs font-medium text-white">
+                  <Upload className="w-3.5 h-3.5" />
+                  {settings.language === 'ur' ? 'کاروبار کا لوگو اپلوڈ کریں' : 'Upload Business Logo'}
+                  <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
+                </label>
+                {activeBusiness.logoDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => updateBusiness(activeBusiness.id, {logoDataUrl: undefined})}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-300 dark:border-rose-800 px-3 py-2 text-xs font-medium text-rose-600"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {settings.language === 'ur' ? 'ہٹائیں' : 'Remove'}
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Shop / Business Name</label>
+              <label className="block text-xs text-slate-500 mb-1">{settings.language === 'ur' ? 'دکان / کاروبار کا نام' : 'Shop / Business Name'}</label>
               <input type="text" value={activeBusiness.name} onChange={(e) => updateBusiness(activeBusiness.id, {name: e.target.value})} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm" />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Owner Name</label>
+              <label className="block text-xs text-slate-500 mb-1">{settings.language === 'ur' ? 'مالک کا نام' : 'Owner Name'}</label>
               <input type="text" value={activeBusiness.ownerName} onChange={(e) => updateBusiness(activeBusiness.id, {ownerName: e.target.value})} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm" />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Phone</label>
+              <label className="block text-xs text-slate-500 mb-1">{settings.language === 'ur' ? 'فون نمبر' : 'Phone'}</label>
               <input type="text" value={activeBusiness.phone} onChange={(e) => updateBusiness(activeBusiness.id, {phone: e.target.value})} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono" />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Business Type</label>
+              <label className="block text-xs text-slate-500 mb-1">{settings.language === 'ur' ? 'کاروبار کی قسم' : 'Business Type'}</label>
               <input type="text" value={activeBusiness.businessType} onChange={(e) => updateBusiness(activeBusiness.id, {businessType: e.target.value})} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm" />
             </div>
             <div className="sm:col-span-2">
-              <label className="block text-xs text-slate-500 mb-1">Address</label>
+              <label className="block text-xs text-slate-500 mb-1">{settings.language === 'ur' ? 'پتہ' : 'Address'}</label>
               <input type="text" value={activeBusiness.address} onChange={(e) => updateBusiness(activeBusiness.id, {address: e.target.value})} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm" />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Currency Symbol</label>
+              <label className="block text-xs text-slate-500 mb-1">{settings.language === 'ur' ? 'کرنسی علامت' : 'Currency Symbol'}</label>
               <input type="text" value={activeBusiness.currencySymbol} onChange={(e) => updateBusiness(activeBusiness.id, {currencySymbol: e.target.value || 'Rs'})} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono" />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Opening Date</label>
+              <label className="block text-xs text-slate-500 mb-1">{settings.language === 'ur' ? 'شروع کی تاریخ' : 'Opening Date'}</label>
               <input type="date" value={activeBusiness.openingDate} onChange={(e) => updateBusiness(activeBusiness.id, {openingDate: e.target.value})} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm" />
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 sm:col-span-2">
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={activeBusiness.taxEnabled} onChange={(e) => updateBusiness(activeBusiness.id, {taxEnabled: e.target.checked})} className="accent-teal-700" />
-                Enable Tax
+                {settings.language === 'ur' ? 'ٹیکس شامل کریں' : 'Enable Tax'}
               </label>
               <input type="number" value={activeBusiness.taxRate} onChange={(e) => updateBusiness(activeBusiness.id, {taxRate: Number(e.target.value) || 0})} className="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-sm font-mono" />
               <span className="text-xs text-slate-500">%</span>
             </div>
-            <div>
-              <label className="block text-xs text-slate-500 mb-1">Shop Logo</label>
-              <input type="file" accept="image/*" onChange={handleLogoUpload} className="text-xs" />
-            </div>
             <div className="sm:col-span-2">
-              <label className="block text-xs text-slate-500 mb-1">Invoice Footer</label>
+              <label className="block text-xs text-slate-500 mb-1">{settings.language === 'ur' ? 'رسید کا اختتامی پیغام' : 'Invoice Footer'}</label>
               <input type="text" value={activeBusiness.invoiceFooter} onChange={(e) => updateBusiness(activeBusiness.id, {invoiceFooter: e.target.value})} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm" />
             </div>
           </div>

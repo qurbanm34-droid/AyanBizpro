@@ -9,13 +9,20 @@ import {
   Trash2,
   PackageCheck,
   X,
+  ScanBarcode,
+  Barcode,
+  Minus,
 } from 'lucide-react';
 import {useERP} from '../store/ERPContext';
+import {APP_BRAND} from '../config/branding';
 import {MathInput} from '../components/MathInput';
 import {BarcodeSvg} from '../components/BarcodeSvg';
+import {BarcodeModal} from '../components/BarcodeModal';
+import {PrintBrandHeader, PrintBrandFooter} from '../components/PrintBrandHeader';
+import {SortBar, sortItems, type SortOption} from '../components/SortBar';
 import type {Product} from '../types/erp';
-import {generateEan13} from '../utils/ean13';
-import {exportToExcel, makeId, todayIso} from '../utils/export';
+import {generateEan13, parsePriceEncodedEan13} from '../utils/ean13';
+import {exportToExcel, makeId, todayIso, triggerPrint} from '../utils/export';
 import {formatMoney} from '../utils/mathEval';
 
 const DENSITY_GRID: Record<number, {cols: number; rows: number; perPage: number}> = {
@@ -40,12 +47,17 @@ export const StockView: React.FC = () => {
     receiveRestockOrder,
     softDelete,
     notify,
+    settings,
   } = useERP();
   const cur = activeBusiness.currencySymbol;
+  const lang = settings.language;
 
   const [subTab, setSubTab] = useState<'all' | 'low' | 'pools' | 'damaged' | 'archived' | 'restock' | 'ledger'>('all');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [productSort, setProductSort] = useState<SortOption>('name_asc');
+  const [ledgerSort, setLedgerSort] = useState<SortOption>('date_desc');
+  const [ledgerSearch, setLedgerSearch] = useState('');
 
   // Product editor modal
   const [editing, setEditing] = useState<Partial<Product> | null>(null);
@@ -68,18 +80,24 @@ export const StockView: React.FC = () => {
   const [mergeTarget, setMergeTarget] = useState('');
 
   const [showStickers, setShowStickers] = useState(false);
-  const [density, setDensity] = useState<number>(6);
-  const [useExactStockQty, setUseExactStockQty] = useState(true);
-  const [stickerCopies, setStickerCopies] = useState<Record<string, number>>({});
+  const [barcodeModal, setBarcodeModal] = useState<'scan' | 'generate' | null>(null);
+  const [barcodeInitialProductId, setBarcodeInitialProductId] = useState<string | undefined>(undefined);
+  const [density, setDensity] = useState<number>(8);
+  const [stickerCategories, setStickerCategories] = useState<string[]>([]);
+  const [stickerSearch, setStickerSearch] = useState('');
+  const [excludedStickerIds, setExcludedStickerIds] = useState<Record<string, boolean>>({});
+  const [stickerOverrides, setStickerOverrides] = useState<Record<string, number>>({});
   const [showPrice, setShowPrice] = useState(true);
   const [showShopName, setShowShopName] = useState(true);
-  const [showCutLines, setShowCutLines] = useState(true);
+  const [showProductName, setShowProductName] = useState(true);
+  const [showBarcodeText, setShowBarcodeText] = useState(true);
+  const [showBorder, setShowBorder] = useState(true);
 
   const [restockSupplier, setRestockSupplier] = useState('');
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return data.products.filter((p) => {
+    const list = data.products.filter((p) => {
       if (subTab === 'archived') return p.archived;
       if (p.archived) return false;
       if (subTab === 'low' && p.stockQty > p.minStock) return false;
@@ -89,15 +107,32 @@ export const StockView: React.FC = () => {
       if (q && !`${p.name} ${p.sku} ${p.barcode} ${p.brand} ${p.category}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [data.products, subTab, categoryFilter, search]);
+    return sortItems(list, productSort, {
+      amount: (p) => p.stockQty * p.salePrice,
+      date: (p) => p.updatedAt || p.createdAt || '',
+      name: (p) => p.name,
+    });
+  }, [data.products, subTab, categoryFilter, search, productSort]);
 
-  const openNewProduct = () => {
+  const filteredMovements = useMemo(() => {
+    const q = ledgerSearch.trim().toLowerCase();
+    const list = q
+      ? data.stockMovements.filter((m) => `${m.productName} ${m.type} ${m.reference || ''} ${m.note} ${m.createdAt}`.toLowerCase().includes(q))
+      : data.stockMovements;
+    return sortItems(list, ledgerSort, {
+      amount: (m) => Math.abs(m.qtyDelta),
+      date: (m) => m.createdAt,
+      name: (m) => m.productName,
+    });
+  }, [data.stockMovements, ledgerSearch, ledgerSort]);
+
+  const openNewProduct = (prefillBarcode?: string) => {
     setAiTip('');
     setEditing({
       id: makeId('prd'),
       name: '',
       sku: `SKU-${String(data.products.length + 101)}`,
-      barcode: generateEan13(),
+      barcode: prefillBarcode || generateEan13(),
       category: data.categories[0] || 'General',
       brand: '',
       listName: 'Main List',
@@ -222,36 +257,110 @@ export const StockView: React.FC = () => {
     ]);
   };
 
+  const activeStickerCategories = useMemo(() => {
+    const set = new Set<string>(data.categories);
+    data.products.filter((p) => !p.archived).forEach((p) => {
+      if (p.category) set.add(p.category);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [data.categories, data.products]);
+
+  const stickerCandidateProducts = useMemo(() => {
+    const q = stickerSearch.trim().toLowerCase();
+    return data.products.filter((p) => {
+      if (p.archived) return false;
+      if (stickerCategories.length > 0 && !stickerCategories.includes(p.category)) return false;
+      if (q && !`${p.name} ${p.sku} ${p.barcode} ${p.category}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [data.products, stickerCategories, stickerSearch]);
+
+  const getProductStickerCount = (p: Product) => {
+    if (excludedStickerIds[p.id]) return 0;
+    if (stickerOverrides[p.id] !== undefined) return Math.max(0, Math.round(stickerOverrides[p.id]));
+    return Math.max(0, Math.round(p.stockQty));
+  };
+
   // Build flat sticker array for A4 printing
   const stickersToPrint = useMemo(() => {
     const out: {prod: Product; key: string}[] = [];
-    for (const p of data.products.filter((x) => !x.archived)) {
-      const copies = useExactStockQty
-        ? Math.max(0, Math.round(p.stockQty))
-        : Math.max(0, stickerCopies[p.id] ?? 0);
+    for (const p of stickerCandidateProducts) {
+      const copies = getProductStickerCount(p);
       for (let i = 0; i < Math.min(copies, 300); i++) {
         out.push({prod: p, key: `${p.id}-${i}`});
       }
     }
     return out;
-  }, [data.products, useExactStockQty, stickerCopies]);
+  }, [stickerCandidateProducts, excludedStickerIds, stickerOverrides]);
 
-  const gridCfg = DENSITY_GRID[density] || DENSITY_GRID[6];
+  const toggleStickerCategory = (cat: string) => {
+    setStickerCategories((prev) =>
+      prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat],
+    );
+  };
+
+  const adjustStickerQty = (p: Product, delta: number) => {
+    setExcludedStickerIds((prev) => {
+      if (!prev[p.id]) return prev;
+      const next = {...prev};
+      delete next[p.id];
+      return next;
+    });
+    setStickerOverrides((prev) => {
+      const curVal =
+        prev[p.id] !== undefined ? prev[p.id] : Math.max(0, Math.round(p.stockQty));
+      return {...prev, [p.id]: Math.max(0, Math.min(300, curVal + delta))};
+    });
+  };
+
+  const setStickerQtyExact = (p: Product, value: number) => {
+    const clean = Math.max(0, Math.min(300, Math.round(value) || 0));
+    setExcludedStickerIds((prev) => {
+      if (clean === 0) return {...prev, [p.id]: true};
+      if (!prev[p.id]) return prev;
+      const next = {...prev};
+      delete next[p.id];
+      return next;
+    });
+    setStickerOverrides((prev) => ({...prev, [p.id]: clean}));
+  };
+
+  const openStickerModalForProduct = (p?: Product) => {
+    if (p) {
+      const nextExcluded: Record<string, boolean> = {};
+      data.products.filter((x) => !x.archived).forEach((x) => {
+        if (x.id !== p.id) nextExcluded[x.id] = true;
+      });
+      setStickerCategories(p.category ? [p.category] : []);
+      setExcludedStickerIds(nextExcluded);
+      setStickerOverrides((prev) =>
+        prev[p.id] !== undefined
+          ? prev
+          : {...prev, [p.id]: Math.max(1, Math.round(p.stockQty || 1))},
+      );
+      setStickerSearch('');
+    }
+    setShowStickers(true);
+  };
+
+  const gridCfg = DENSITY_GRID[density] || DENSITY_GRID[8];
   const lowItems = data.products.filter((p) => !p.archived && p.stockQty <= p.minStock);
+  const totalPages = Math.max(1, Math.ceil(stickersToPrint.length / gridCfg.perPage));
+  const selectedStickerProductCount = stickerCandidateProducts.filter((p) => !excludedStickerIds[p.id]).length;
 
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="no-print flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
           {[
-            ['all', 'All Stock'],
-            ['low', `Low (${lowItems.length})`],
-            ['pools', 'Shared Pools'],
-            ['damaged', 'Damaged'],
-            ['archived', 'Archived'],
-            ['restock', 'Restock Orders'],
-            ['ledger', 'Movement Ledger'],
+            ['all', lang === 'ur' ? 'تمام اسٹاک' : 'All Stock'],
+            ['low', lang === 'ur' ? `کم اسٹاک (${lowItems.length})` : `Low (${lowItems.length})`],
+            ['pools', lang === 'ur' ? 'مشترکہ اسٹاک' : 'Shared Pools'],
+            ['damaged', lang === 'ur' ? 'خراب مال' : 'Damaged'],
+            ['archived', lang === 'ur' ? 'محفوظ شدہ' : 'Archived'],
+            ['restock', lang === 'ur' ? 'دوبارہ خریداری' : 'Restock Orders'],
+            ['ledger', lang === 'ur' ? 'اسٹاک کھاتہ' : 'Movement Ledger'],
           ].map(([id, label]) => (
             <button
               key={id}
@@ -267,30 +376,55 @@ export const StockView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => setShowStickers(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium">
-            <Printer className="w-3.5 h-3.5" /> Stickers
+          <button
+            type="button"
+            onClick={() => {
+              setBarcodeInitialProductId(undefined);
+              setBarcodeModal('scan');
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 px-3 py-2 text-xs font-medium text-white shadow-sm"
+          >
+            <ScanBarcode className="w-3.5 h-3.5" />
+            {lang === 'ur' ? 'بارکوڈ اسکین' : 'Scan Barcode'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setBarcodeInitialProductId(undefined);
+              setBarcodeModal('generate');
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-600/40 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-200 hover:bg-teal-100 dark:hover:bg-teal-900/60 px-3 py-2 text-xs font-medium"
+          >
+            <Barcode className="w-3.5 h-3.5" />
+            {lang === 'ur' ? 'بارکوڈ بنائیں' : 'Generate Barcode'}
+          </button>
+          <button type="button" onClick={() => openStickerModalForProduct()} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium">
+            <Printer className="w-3.5 h-3.5" /> {lang === 'ur' ? 'اسٹیکرز' : 'Stickers'}
           </button>
           <button type="button" onClick={() => setShowMerge(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium">
-            <GitMerge className="w-3.5 h-3.5" /> Merge Cat.
+            <GitMerge className="w-3.5 h-3.5" /> {lang === 'ur' ? 'زمرے ملائیں' : 'Merge Cat.'}
           </button>
           <button type="button" onClick={handleExportStockExcel} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium">
-            <Download className="w-3.5 h-3.5" /> Excel
+            <Download className="w-3.5 h-3.5" /> {lang === 'ur' ? 'ایکسل' : 'Excel'}
           </button>
-          <button type="button" onClick={openNewProduct} className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 px-3.5 py-2 text-xs font-medium text-white">
-            <Plus className="w-3.5 h-3.5" /> Add Product
+          <button type="button" onClick={() => triggerPrint(`${activeBusiness.name}_Stock_${todayIso()}`)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium">
+            <Printer className="w-3.5 h-3.5" /> {lang === 'ur' ? 'پرنٹ / پی ڈی ایف' : 'Print / PDF'}
+          </button>
+          <button type="button" onClick={() => openNewProduct()} className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 px-3.5 py-2 text-xs font-medium text-white">
+            <Plus className="w-3.5 h-3.5" /> {lang === 'ur' ? 'نئی چیز' : 'Add Product'}
           </button>
         </div>
       </div>
 
       {/* Filters */}
       {subTab !== 'restock' && subTab !== 'ledger' && (
-        <div className="flex flex-col sm:flex-row gap-2">
+        <div className="no-print flex flex-wrap gap-2 items-center">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter by name, SKU, barcode, brand..."
-            className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+            className="flex-1 min-w-[180px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
           />
           <select
             value={categoryFilter}
@@ -300,44 +434,67 @@ export const StockView: React.FC = () => {
             <option value="all">All Categories</option>
             {data.categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
+          <SortBar
+            value={productSort}
+            onChange={setProductSort}
+            lang={lang}
+            labels={{
+              amountDesc: lang === 'ur' ? 'زیادہ مالیت پہلے' : 'Highest Value',
+              amountAsc: lang === 'ur' ? 'کم مالیت پہلے' : 'Lowest Value',
+            }}
+          />
         </div>
       )}
 
       {/* Main Content */}
       {subTab === 'ledger' ? (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-500">
-                <th className="px-3 py-2.5 text-start font-medium">Time</th>
-                <th className="px-3 py-2.5 text-start font-medium">Product</th>
-                <th className="px-3 py-2.5 text-start font-medium">Type</th>
-                <th className="px-3 py-2.5 text-end font-medium">Delta</th>
-                <th className="px-3 py-2.5 text-end font-medium">Balance</th>
-                <th className="px-3 py-2.5 text-start font-medium">Reference / Note</th>
-                <th className="px-3 py-2.5 text-start font-medium">Actor / Device</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {data.stockMovements.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-400">Immutable stock movement ledger is empty.</td></tr>
-              ) : (
-                data.stockMovements.map((m) => (
-                  <tr key={m.id}>
-                    <td className="px-3 py-2 font-mono text-slate-500">{m.createdAt.slice(0, 16).replace('T', ' ')}</td>
-                    <td className="px-3 py-2 font-medium">{m.productName}</td>
-                    <td className="px-3 py-2 font-mono">{m.type}</td>
-                    <td className={`px-3 py-2 text-end font-mono font-semibold ${m.qtyDelta >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                      {m.qtyDelta >= 0 ? `+${m.qtyDelta}` : m.qtyDelta}
-                    </td>
-                    <td className="px-3 py-2 text-end font-mono tabular-nums">{m.balanceAfter}</td>
-                    <td className="px-3 py-2">{m.reference ? `${m.reference} · ` : ''}{m.note}</td>
-                    <td className="px-3 py-2 text-slate-500">{m.actor} · {m.deviceName}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+        <div className="space-y-2">
+          <SortBar
+            value={ledgerSort}
+            onChange={setLedgerSort}
+            search={ledgerSearch}
+            onSearchChange={setLedgerSearch}
+            searchPlaceholder={lang === 'ur' ? 'آئٹم، حوالہ یا نوٹ تلاش کریں...' : 'Search product, ref, note...'}
+            lang={lang}
+            labels={{
+              amountDesc: lang === 'ur' ? 'زیادہ تعداد پہلے' : 'Highest Qty',
+              amountAsc: lang === 'ur' ? 'کم تعداد پہلے' : 'Lowest Qty',
+            }}
+          />
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-500">
+                  <th className="px-3 py-2.5 text-start font-medium">Time</th>
+                  <th className="px-3 py-2.5 text-start font-medium">Product</th>
+                  <th className="px-3 py-2.5 text-start font-medium">Type</th>
+                  <th className="px-3 py-2.5 text-end font-medium">Delta</th>
+                  <th className="px-3 py-2.5 text-end font-medium">Balance</th>
+                  <th className="px-3 py-2.5 text-start font-medium">Reference / Note</th>
+                  <th className="px-3 py-2.5 text-start font-medium">Actor / Device</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredMovements.length === 0 ? (
+                  <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-400">No stock movements found.</td></tr>
+                ) : (
+                  filteredMovements.map((m) => (
+                    <tr key={m.id}>
+                      <td className="px-3 py-2 font-mono text-slate-500">{String(m.createdAt || '').slice(0, 16).replace('T', ' ')}</td>
+                      <td className="px-3 py-2 font-medium">{m.productName}</td>
+                      <td className="px-3 py-2 font-mono">{m.type}</td>
+                      <td className={`px-3 py-2 text-end font-mono font-semibold ${m.qtyDelta >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        {m.qtyDelta >= 0 ? `+${m.qtyDelta}` : m.qtyDelta}
+                      </td>
+                      <td className="px-3 py-2 text-end font-mono tabular-nums">{m.balanceAfter}</td>
+                      <td className="px-3 py-2">{m.reference ? `${m.reference} · ` : ''}{m.note}</td>
+                      <td className="px-3 py-2 text-slate-500">{m.actor} · {m.deviceName}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : subTab === 'restock' ? (
         <div className="space-y-4">
@@ -376,8 +533,8 @@ export const StockView: React.FC = () => {
               >
                 Create Restock PO
               </button>
-              <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium">
-                <Printer className="w-3.5 h-3.5" /> Print PO
+              <button type="button" onClick={() => triggerPrint(`${activeBusiness.name}_Restock_PO_${todayIso()}`)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium">
+                <Printer className="w-3.5 h-3.5" /> {lang === 'ur' ? 'پرنٹ پی او' : 'Print PO'}
               </button>
             </div>
           </div>
@@ -391,7 +548,7 @@ export const StockView: React.FC = () => {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="font-semibold text-sm">{order.number} · {order.supplierName}</p>
-                      <p className="text-xs text-slate-500">{order.createdAt.slice(0, 10)} · {order.items.length} items · Est. {formatMoney(order.totalEstimated, cur)} · {order.status}</p>
+                      <p className="text-xs text-slate-500">{String(order.createdAt || '').slice(0, 10)} · {order.items.length} items · Est. {formatMoney(order.totalEstimated, cur)} · {order.status}</p>
                     </div>
                     {order.status !== 'received' && (
                       <button
@@ -409,7 +566,15 @@ export const StockView: React.FC = () => {
           </div>
         </div>
       ) : (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+        <div className="print-sheet rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+          <div className="px-4 pt-3">
+            <PrintBrandHeader
+              business={activeBusiness}
+              title={lang === 'ur' ? 'اسٹاک اور مال کی فہرست' : 'Stock Inventory Report'}
+              subtitle={`${filteredProducts.length} ${lang === 'ur' ? 'آئٹمز' : 'items'}`}
+              lang={lang}
+            />
+          </div>
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-100 dark:border-slate-800 text-xs text-slate-500">
@@ -418,7 +583,7 @@ export const StockView: React.FC = () => {
                 <th className="px-4 py-3 text-end font-medium">Cost</th>
                 <th className="px-4 py-3 text-end font-medium">Sale</th>
                 <th className="px-4 py-3 text-end font-medium">Stock</th>
-                <th className="px-4 py-3 text-end font-medium">Actions</th>
+                <th className="no-print px-4 py-3 text-end font-medium">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -441,16 +606,40 @@ export const StockView: React.FC = () => {
                     <td className={`px-4 py-2.5 text-end font-mono tabular-nums font-bold ${p.stockQty <= p.minStock ? 'text-amber-600 dark:text-amber-400' : ''}`}>
                       {p.stockQty} {p.unit}
                     </td>
-                    <td className="px-4 py-2.5 text-end whitespace-nowrap space-x-2 text-xs">
-                      <button type="button" onClick={() => {setEditing(p); setAiTip('');}} className="text-teal-700 dark:text-teal-400 hover:underline">Edit</button>
-                      <button type="button" onClick={() => {setAdjustTarget(p); setAdjustQty(1); setAdjustNote('');}} className="text-sky-700 dark:text-sky-400 hover:underline">Adjust</button>
+                    <td className="no-print px-4 py-2.5 text-end whitespace-nowrap space-x-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBarcodeInitialProductId(p.id);
+                          setBarcodeModal('generate');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-teal-600/30 bg-teal-50 dark:bg-teal-950/40 px-2 py-1 text-[11px] font-medium text-teal-800 dark:text-teal-200 hover:bg-teal-100 dark:hover:bg-teal-900/60"
+                        title={lang === 'ur' ? 'بارکوڈ بنائیں' : 'Generate Barcode'}
+                      >
+                        <Barcode className="w-3 h-3" />
+                        {lang === 'ur' ? 'بارکوڈ' : 'Barcode'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openStickerModalForProduct(p)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        title={lang === 'ur' ? 'اسٹیکر پرنٹ کریں' : 'Print Stickers'}
+                      >
+                        <Printer className="w-3 h-3" />
+                      </button>
+                      <button type="button" onClick={() => {setEditing(p); setAiTip('');}} className="text-teal-700 dark:text-teal-400 hover:underline">
+                        {lang === 'ur' ? 'ترمیم' : 'Edit'}
+                      </button>
+                      <button type="button" onClick={() => {setAdjustTarget(p); setAdjustQty(1); setAdjustNote('');}} className="text-sky-700 dark:text-sky-400 hover:underline">
+                        {lang === 'ur' ? 'تبدیل' : 'Adjust'}
+                      </button>
                       {businesses.length > 1 && (
                         <button type="button" onClick={() => {setTransferTarget(p); setTransferBizId(businesses.find((b) => b.id !== activeBusiness.id)?.id || '');}} className="text-indigo-700 dark:text-indigo-400 hover:underline">
-                          <ArrowLeftRight className="w-3 h-3 inline" /> Transfer
+                          <ArrowLeftRight className="w-3 h-3 inline" /> {lang === 'ur' ? 'منتقلی' : 'Transfer'}
                         </button>
                       )}
                       <button type="button" onClick={() => upsertProduct({...p, archived: !p.archived}, p.archived ? 'UNARCHIVE_PRODUCT' : 'ARCHIVE_PRODUCT')} className="text-slate-500 hover:underline">
-                        {p.archived ? 'Unarchive' : 'Archive'}
+                        {p.archived ? (lang === 'ur' ? 'بحال' : 'Unarchive') : (lang === 'ur' ? 'محفوظ' : 'Archive')}
                       </button>
                       <button type="button" onClick={() => softDelete('product', p.id)} className="text-rose-600 hover:underline">
                         <Trash2 className="w-3.5 h-3.5 inline" />
@@ -461,6 +650,9 @@ export const StockView: React.FC = () => {
               )}
             </tbody>
           </table>
+          <div className="px-4 pb-3">
+            <PrintBrandFooter business={activeBusiness} lang={lang} />
+          </div>
         </div>
       )}
 
@@ -612,16 +804,29 @@ export const StockView: React.FC = () => {
 
       {/* A4 Barcode Sticker Printing & PDF Share Modal (4x to 9x — up to 189/page!) */}
       {showStickers && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 p-3 md:p-6 overflow-y-auto">
-          <div className="print-sheet mx-auto max-w-5xl rounded-2xl bg-white text-slate-900 p-5 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/70 p-2 md:p-5 overflow-y-auto">
+          <div className="print-sheet mx-auto max-w-6xl rounded-2xl bg-white text-slate-900 p-4 md:p-5 shadow-2xl space-y-3">
+            {/* Header */}
             <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
-                <h3 className="text-base font-bold">A4 Barcode Sticker Printing & PDF Share</h3>
-                <p className="text-xs text-slate-500">Grid {gridCfg.cols}×{gridCfg.rows} = {gridCfg.perPage} stickers/page · Total ready: {stickersToPrint.length}</p>
+                <h3 className="text-base font-bold">
+                  {lang === 'ur' ? 'A4 بارکوڈ اسٹیکر پرنٹ اور PDF' : 'A4 Barcode Sticker Printing & PDF Share'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {lang === 'ur'
+                    ? `گرڈ ${gridCfg.cols}×${gridCfg.rows} = ${gridCfg.perPage} فی صفحہ · منتخب اشیاء: ${selectedStickerProductCount} · کل اسٹیکر: ${stickersToPrint.length} · صفحات: ${totalPages}`
+                    : `Grid ${gridCfg.cols}×${gridCfg.rows} = ${gridCfg.perPage}/page · Selected: ${selectedStickerProductCount} · Total Stickers: ${stickersToPrint.length} · Pages: ${totalPages}`}
+                </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white">
-                  <Printer className="w-4 h-4" /> Print / Save PDF
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  disabled={stickersToPrint.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-40 px-4 py-2 text-xs font-medium text-white"
+                >
+                  <Printer className="w-4 h-4" />
+                  {lang === 'ur' ? 'A4 پرنٹ / PDF محفوظ کریں' : 'Print A4 / Save PDF'}
                 </button>
                 <button type="button" onClick={() => setShowStickers(false)} className="p-2 rounded-lg hover:bg-slate-100">
                   <X className="w-4 h-4" />
@@ -629,70 +834,379 @@ export const StockView: React.FC = () => {
               </div>
             </div>
 
-            <div className="no-print flex flex-wrap items-center gap-4 text-xs">
-              <div className="flex items-center gap-1">
-                <span className="font-medium text-slate-600 me-1">Density:</span>
-                {[4, 5, 6, 7, 8, 9].map((d) => (
+            {/* Step 1: Categories Selector (Top!) */}
+            <div className="no-print rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-700">
+                  {lang === 'ur' ? '۱۔ زمرے منتخب کریں:' : '1. Select Categories:'}
+                </span>
+                {stickerCategories.length > 0 && (
                   <button
-                    key={d}
                     type="button"
-                    onClick={() => setDensity(d)}
-                    className={`px-2.5 py-1 rounded font-mono font-semibold ${density === d ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}
+                    onClick={() => setStickerCategories([])}
+                    className="text-[11px] text-teal-700 hover:underline font-medium"
                   >
-                    {d}×
+                    {lang === 'ur' ? 'تمام زمرے دکھائیں' : 'Show All Categories'}
                   </button>
-                ))}
+                )}
               </div>
-              <label className="flex items-center gap-1.5"><input type="checkbox" checked={useExactStockQty} onChange={(e) => setUseExactStockQty(e.target.checked)} /> Exact copies = stock qty</label>
-              <label className="flex items-center gap-1.5"><input type="checkbox" checked={showShopName} onChange={(e) => setShowShopName(e.target.checked)} /> Shop Name</label>
-              <label className="flex items-center gap-1.5"><input type="checkbox" checked={showPrice} onChange={(e) => setShowPrice(e.target.checked)} /> Price</label>
-              <label className="flex items-center gap-1.5"><input type="checkbox" checked={showCutLines} onChange={(e) => setShowCutLines(e.target.checked)} /> Cut Lines</label>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setStickerCategories([])}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
+                    stickerCategories.length === 0
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  {lang === 'ur' ? 'سب' : 'All'} ({data.products.filter((p) => !p.archived).length})
+                </button>
+                {activeStickerCategories.map((cat) => {
+                  const count = data.products.filter((p) => !p.archived && p.category === cat).length;
+                  const active = stickerCategories.includes(cat);
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => toggleStickerCategory(cat)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
+                        active
+                          ? 'bg-teal-700 text-white border-teal-700'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {cat} ({count})
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {!useExactStockQty && (
-              <div className="no-print grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-40 overflow-y-auto border border-slate-200 rounded-lg p-2">
-                {data.products.filter((p) => !p.archived).map((p) => (
-                  <div key={p.id} className="flex items-center justify-between gap-2 text-xs">
-                    <span className="truncate">{p.name}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={200}
-                      value={stickerCopies[p.id] ?? 0}
-                      onChange={(e) => setStickerCopies((s) => ({...s, [p.id]: Number(e.target.value) || 0}))}
-                      className="w-14 rounded border border-slate-300 px-1.5 py-0.5 text-center font-mono"
-                    />
-                  </div>
-                ))}
+            {/* Step 2: Product Selection & Auto Stock Qty Adjuster */}
+            <div className="no-print rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-700">
+                  {lang === 'ur'
+                    ? '۲۔ اشیاء منتخب کریں اور تعداد کم یا زیادہ کریں (خودکار = اسٹاک تعداد):'
+                    : '2. Select Products & Adjust Quantity (Auto = Stock Qty):'}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = {...excludedStickerIds};
+                      stickerCandidateProducts.forEach((p) => delete next[p.id]);
+                      setExcludedStickerIds(next);
+                    }}
+                    className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium"
+                  >
+                    {lang === 'ur' ? 'سب منتخب' : 'Select All'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = {...excludedStickerIds};
+                      stickerCandidateProducts.forEach((p) => {
+                        next[p.id] = true;
+                      });
+                      setExcludedStickerIds(next);
+                    }}
+                    className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-medium"
+                  >
+                    {lang === 'ur' ? 'سب ہٹائیں' : 'Clear All'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextOverrides = {...stickerOverrides};
+                      stickerCandidateProducts.forEach((p) => delete nextOverrides[p.id]);
+                      setStickerOverrides(nextOverrides);
+                    }}
+                    className="px-2 py-1 rounded bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-medium"
+                  >
+                    {lang === 'ur' ? 'اسٹاک کے مطابق ری سیٹ' : 'Reset = Stock Qty'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextOverrides = {...stickerOverrides};
+                      const nextExcluded = {...excludedStickerIds};
+                      stickerCandidateProducts.forEach((p) => {
+                        nextOverrides[p.id] = 1;
+                        delete nextExcluded[p.id];
+                      });
+                      setStickerOverrides(nextOverrides);
+                      setExcludedStickerIds(nextExcluded);
+                    }}
+                    className="px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-medium"
+                  >
+                    {lang === 'ur' ? 'ہر ایک کا 1' : '1 Each'}
+                  </button>
+                </div>
               </div>
-            )}
 
+              <input
+                type="search"
+                value={stickerSearch}
+                onChange={(e) => setStickerSearch(e.target.value)}
+                placeholder={
+                  lang === 'ur' ? 'منتخب زمروں میں چیز تلاش کریں...' : 'Search products in selected categories...'
+                }
+                className="w-full sm:max-w-xs rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                {stickerCandidateProducts.length === 0 ? (
+                  <p className="col-span-full py-4 text-center text-xs text-slate-400">
+                    {lang === 'ur' ? 'کوئی چیز نہیں ملی۔' : 'No matching products.'}
+                  </p>
+                ) : (
+                  stickerCandidateProducts.map((p) => {
+                    const checked = !excludedStickerIds[p.id];
+                    const count = getProductStickerCount(p);
+                    const isOverridden = stickerOverrides[p.id] !== undefined;
+                    return (
+                      <div
+                        key={p.id}
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-xs transition-colors ${
+                          checked ? 'border-teal-300 bg-teal-50/40' : 'border-slate-200 bg-slate-50 opacity-65'
+                        }`}
+                      >
+                        <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const on = e.target.checked;
+                              setExcludedStickerIds((prev) => {
+                                if (on) {
+                                  const next = {...prev};
+                                  delete next[p.id];
+                                  return next;
+                                }
+                                return {...prev, [p.id]: true};
+                              });
+                            }}
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-slate-800">{p.name}</p>
+                            <p className="truncate text-[10px] text-slate-500 font-mono">
+                              {lang === 'ur' ? 'اسٹاک' : 'Stock'}: {p.stockQty} · {formatMoney(p.salePrice, cur)}
+                              {isOverridden ? (lang === 'ur' ? ' · تبدیل شدہ' : ' · adjusted') : ''}
+                            </p>
+                          </div>
+                        </label>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => adjustStickerQty(p, -1)}
+                            className="w-6 h-6 rounded border border-slate-300 bg-white hover:bg-slate-100 flex items-center justify-center"
+                            aria-label="Decrease"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <input
+                            type="number"
+                            min={0}
+                            max={300}
+                            value={checked ? count : 0}
+                            onChange={(e) => setStickerQtyExact(p, Number(e.target.value))}
+                            className="w-11 h-6 rounded border border-slate-300 bg-white text-center font-mono text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => adjustStickerQty(p, 1)}
+                            className="w-6 h-6 rounded border border-slate-300 bg-white hover:bg-slate-100 flex items-center justify-center"
+                            aria-label="Increase"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Step 3: A4 Density (7x / 8x / 9x highlighted) + Hide/Show Toggles */}
+            <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-bold text-slate-700 me-1">
+                  {lang === 'ur' ? '۳۔ A4 سائز:' : '3. A4 Size:'}
+                </span>
+                {[4, 5, 6, 7, 8, 9].map((d) => {
+                  const cfg = DENSITY_GRID[d];
+                  const isRecommended = d >= 7;
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setDensity(d)}
+                      title={`${cfg.cols}×${cfg.rows} = ${cfg.perPage}/page`}
+                      className={`px-2.5 py-1 rounded font-mono font-semibold border transition-colors ${
+                        density === d
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : isRecommended
+                            ? 'bg-white text-teal-800 border-teal-400 hover:bg-teal-50'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {d}×
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-1.5 cursor-pointer font-medium">
+                  <input type="checkbox" checked={showShopName} onChange={(e) => setShowShopName(e.target.checked)} />
+                  {lang === 'ur' ? 'دکان کا نام' : 'Shop Name'}
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-medium">
+                  <input type="checkbox" checked={showProductName} onChange={(e) => setShowProductName(e.target.checked)} />
+                  {lang === 'ur' ? 'چیز کا نام' : 'Product Name'}
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-medium">
+                  <input type="checkbox" checked={showPrice} onChange={(e) => setShowPrice(e.target.checked)} />
+                  {lang === 'ur' ? 'قیمت' : 'Price'}
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-medium">
+                  <input type="checkbox" checked={showBarcodeText} onChange={(e) => setShowBarcodeText(e.target.checked)} />
+                  {lang === 'ur' ? 'بارکوڈ نمبر' : 'Barcode No.'}
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-medium">
+                  <input type="checkbox" checked={showBorder} onChange={(e) => setShowBorder(e.target.checked)} />
+                  {lang === 'ur' ? 'بارڈر' : 'Border'}
+                </label>
+              </div>
+            </div>
+
+            {/* Compact A4 Sticker Sheet Grid */}
             <div
-              className="grid gap-1"
+              className={`grid ${density >= 7 ? 'gap-[2px]' : 'gap-1'}`}
               style={{gridTemplateColumns: `repeat(${gridCfg.cols}, minmax(0, 1fr))`}}
             >
               {stickersToPrint.length === 0 ? (
                 <p className="col-span-full py-10 text-center text-sm text-slate-400">
-                  No stickers queued. Add products with stock quantity &gt; 0 or switch off "Exact copies = stock qty" to choose custom counts.
+                  {lang === 'ur'
+                    ? 'کوئی اسٹیکر منتخب نہیں۔ اوپر سے زمرہ یا چیز منتخب کریں یا + بٹن سے تعداد بڑھائیں۔'
+                    : 'No stickers queued. Select categories/products above or use + to set sticker quantities.'}
                 </p>
               ) : (
-                stickersToPrint.map(({prod, key}) => (
-                  <div
-                    key={key}
-                    className={`sticker-cell flex flex-col items-center justify-center p-1 text-center bg-white ${
-                      showCutLines ? 'border border-dashed border-slate-400' : ''
-                    }`}
-                  >
-                    {showShopName && <p className="text-[7px] font-bold truncate max-w-full leading-tight">{activeBusiness.name}</p>}
-                    <p className="text-[7px] font-medium truncate max-w-full leading-tight">{prod.name}</p>
-                    <BarcodeSvg value={prod.barcode || prod.sku} height={density >= 8 ? 16 : 24} width={density >= 8 ? 0.9 : 1.1} fontSize={density >= 8 ? 6 : 8} />
-                    {showPrice && <p className="text-[8px] font-mono font-bold leading-tight">{formatMoney(prod.salePrice, cur)}</p>}
-                  </div>
-                ))
+                stickersToPrint.map(({prod, key}) => {
+                  const barHeight = density >= 9 ? 14 : density === 8 ? 16 : density === 7 ? 18 : 24;
+                  const barWidth = density >= 9 ? 0.8 : density === 8 ? 0.9 : density === 7 ? 1.0 : 1.15;
+                  const barFont = density >= 9 ? 6 : density === 8 ? 6.5 : density === 7 ? 7 : 8;
+                  return (
+                    <div
+                      key={key}
+                      className={`sticker-cell flex flex-col items-center justify-center text-center bg-white overflow-hidden ${
+                        density >= 8 ? 'px-[2px] py-[2px]' : density === 7 ? 'px-0.5 py-[2px]' : 'p-1'
+                      } ${showBorder ? 'border border-slate-500' : ''}`}
+                    >
+                      {showShopName && (
+                        <p className={`${density >= 8 ? 'text-[6px]' : 'text-[7px]'} font-bold truncate max-w-full leading-[1.05] mb-0`}>
+                          {activeBusiness.name}
+                        </p>
+                      )}
+                      {showProductName && (
+                        <p className={`${density >= 8 ? 'text-[6px]' : 'text-[7px]'} font-medium truncate max-w-full leading-[1.05] mb-0`}>
+                          {prod.name}
+                        </p>
+                      )}
+                      <BarcodeSvg
+                        value={prod.barcode || prod.sku}
+                        height={barHeight}
+                        width={barWidth}
+                        displayValue={showBarcodeText}
+                        fontSize={barFont}
+                        textMargin={0}
+                        margin={0}
+                        className="w-full"
+                      />
+                      {showPrice && (
+                        <p className={`${density >= 8 ? 'text-[6.5px]' : 'text-[8px]'} font-mono font-bold leading-[1.05] mt-0`}>
+                          {formatMoney(prod.salePrice, cur)}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })
               )}
+            </div>
+            <div className="print-only mt-2 pt-1.5 border-t border-slate-300 flex items-center justify-center gap-1.5 text-[9px] text-slate-500">
+              <img
+                src={APP_BRAND.logoUrl}
+                alt={APP_BRAND.name}
+                className="w-4 h-4 rounded object-contain"
+              />
+              <span>
+                {activeBusiness.name} · {lang === 'ur' ? 'تیار کردہ:' : 'Generated by:'}{' '}
+                <strong className="text-slate-700">{APP_BRAND.name}</strong>
+              </span>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Barcode Scan & Generate Modal */}
+      {barcodeModal && (
+        <BarcodeModal
+          initialTab={barcodeModal}
+          initialProductId={barcodeInitialProductId}
+          products={data.products}
+          currencySymbol={cur}
+          shopName={activeBusiness.name}
+          lang={lang}
+          onClose={() => {
+            setBarcodeModal(null);
+            setBarcodeInitialProductId(undefined);
+          }}
+          onScanCode={(raw) => {
+            const code = raw.trim();
+            if (!code) return;
+            const parsed = parsePriceEncodedEan13(code);
+            let match = data.products.find(
+              (p) => p.barcode === code || p.sku.toLowerCase() === code.toLowerCase(),
+            );
+            if (!match && parsed?.isPriceEncoded) {
+              match = data.products.find(
+                (p) =>
+                  p.barcode.includes(parsed.itemCode) ||
+                  p.sku.toLowerCase().includes(parsed.itemCode.toLowerCase()),
+              );
+            }
+            setBarcodeModal(null);
+            if (match) {
+              setEditing({...match});
+              notify(
+                lang === 'ur' ? `موجودہ چیز ملی: ${match.name}` : `Found product: ${match.name}`,
+                'success',
+              );
+            } else {
+              openNewProduct(code);
+              notify(
+                lang === 'ur'
+                  ? `نیا بارکوڈ (${code}) — تفصیل درج کر کے محفوظ کریں`
+                  : `New barcode (${code}) — fill details to save`,
+                'info',
+              );
+            }
+          }}
+          onSaveGenerated={(productId, barcode) => {
+            const target = data.products.find((p) => p.id === productId);
+            if (!target) return;
+            upsertProduct({...target, barcode, updatedAt: new Date().toISOString()});
+            notify(
+              lang === 'ur'
+                ? `${target.name} کا بارکوڈ محفوظ ہو گیا`
+                : `Saved barcode for ${target.name}`,
+              'success',
+            );
+          }}
+        />
       )}
     </div>
   );

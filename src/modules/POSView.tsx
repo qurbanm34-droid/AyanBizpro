@@ -1,6 +1,7 @@
 import React, {useMemo, useState} from 'react';
 import {
   Barcode,
+  ScanBarcode,
   Plus,
   Minus,
   Trash2,
@@ -8,17 +9,21 @@ import {
   RotateCcw,
   CheckCircle2,
   X,
+  Download,
 } from 'lucide-react';
 import {useERP} from '../store/ERPContext';
+import {APP_BRAND} from '../config/branding';
 import {MathInput} from '../components/MathInput';
 import {BarcodeSvg} from '../components/BarcodeSvg';
+import {BarcodeModal} from '../components/BarcodeModal';
+import {PrintBrandHeader, PrintBrandFooter} from '../components/PrintBrandHeader';
 import type {Invoice, InvoiceItem} from '../types/erp';
 import {parsePriceEncodedEan13} from '../utils/ean13';
 import {formatMoney} from '../utils/mathEval';
-import {todayIso} from '../utils/export';
+import {exportToExcel, todayIso, triggerPrint} from '../utils/export';
 
 export const POSView: React.FC = () => {
-  const {data, activeBusiness, recordInvoice, upsertParty, softDelete, notify, settings} = useERP();
+  const {data, activeBusiness, recordInvoice, upsertParty, softDelete, notify, settings, permissions} = useERP();
   const cur = activeBusiness.currencySymbol;
   const lang = settings.language;
 
@@ -36,6 +41,7 @@ export const POSView: React.FC = () => {
   const [note, setNote] = useState('');
   const [receiptInvoice, setReceiptInvoice] = useState<Invoice | null>(null);
   const [quickCustName, setQuickCustName] = useState('');
+  const [showScanner, setShowScanner] = useState(false);
 
   const activeProducts = useMemo(() => data.products.filter((p) => !p.archived), [data.products]);
   const customers = useMemo(() => data.parties.filter((p) => p.kind === 'customer'), [data.parties]);
@@ -77,10 +83,9 @@ export const POSView: React.FC = () => {
     });
   };
 
-  const handleScanSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = scanInput.trim();
-    if (!raw) return;
+  const processBarcode = (input: string) => {
+    const raw = input.trim();
+    if (!raw) return false;
 
     // 1. Price-encoded EAN-13 support (e.g. 20XXXXXPPPPPC)
     const parsed = parsePriceEncodedEan13(raw);
@@ -90,9 +95,14 @@ export const POSView: React.FC = () => {
       );
       if (match) {
         addToCart(match.id, parsed.price);
-        notify(`Scanned price-encoded: ${match.name} @ ${formatMoney(parsed.price, cur)}`, 'success');
+        notify(
+          lang === 'ur'
+            ? `شامل ہو گیا: ${match.name} @ ${formatMoney(parsed.price, cur)}`
+            : `Scanned price-encoded: ${match.name} @ ${formatMoney(parsed.price, cur)}`,
+          'success',
+        );
         setScanInput('');
-        return;
+        return true;
       }
     }
 
@@ -100,15 +110,39 @@ export const POSView: React.FC = () => {
     const exact = activeProducts.find((p) => p.barcode === raw || p.sku.toLowerCase() === raw.toLowerCase());
     if (exact) {
       addToCart(exact.id);
+      notify(
+        lang === 'ur' ? `شامل ہو گیا: ${exact.name}` : `Added: ${exact.name}`,
+        'success',
+      );
       setScanInput('');
-      return;
+      return true;
     }
 
     // 3. Single fuzzy match
-    if (filteredProducts.length === 1) {
-      addToCart(filteredProducts[0].id);
+    const q = raw.toLowerCase();
+    const matches = activeProducts.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) || p.barcode.includes(raw),
+    );
+    if (matches.length === 1) {
+      addToCart(matches[0].id);
+      notify(
+        lang === 'ur' ? `شامل ہو گیا: ${matches[0].name}` : `Added: ${matches[0].name}`,
+        'success',
+      );
       setScanInput('');
+      return true;
     }
+
+    notify(
+      lang === 'ur' ? `اس بارکوڈ (${raw}) کی کوئی چیز نہیں ملی` : `No product found for barcode: ${raw}`,
+      'error',
+    );
+    return false;
+  };
+
+  const handleScanSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    processBarcode(scanInput);
   };
 
   const updateCartItem = (index: number, patch: Partial<InvoiceItem>) => {
@@ -220,15 +254,27 @@ export const POSView: React.FC = () => {
                   type="text"
                   value={scanInput}
                   onChange={(e) => setScanInput(e.target.value)}
-                  placeholder="Scan EAN-13 (incl. price-encoded 20XXXXXPPPPPC) or search SKU / name..."
+                  placeholder={
+                    lang === 'ur'
+                      ? 'بارکوڈ اسکین کریں یا نام / کوڈ لکھیں...'
+                      : 'Scan EAN-13 (incl. price-encoded 20XXXXXPPPPPC) or search SKU / name...'
+                  }
                   className="w-full h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 ps-10 pe-3 text-sm focus:border-teal-600 focus:outline-none"
                 />
               </div>
               <button
+                type="button"
+                onClick={() => setShowScanner(true)}
+                className="erp-btn inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium px-3.5 whitespace-nowrap"
+              >
+                <ScanBarcode className="w-4 h-4" />
+                {lang === 'ur' ? 'اسکین' : 'Scan'}
+              </button>
+              <button
                 type="submit"
                 className="erp-btn rounded-xl bg-slate-900 dark:bg-teal-700 text-white text-sm font-medium px-4 whitespace-nowrap"
               >
-                Add
+                {lang === 'ur' ? 'شامل کریں' : 'Add'}
               </button>
             </form>
 
@@ -434,22 +480,69 @@ export const POSView: React.FC = () => {
           </div>
         </div>
       ) : (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-100 dark:border-slate-800 text-xs text-slate-500">
-                <th className="px-4 py-3 text-start font-medium">Number</th>
-                <th className="px-4 py-3 text-start font-medium">Date</th>
-                <th className="px-4 py-3 text-start font-medium">Customer</th>
-                <th className="px-4 py-3 text-end font-medium">Total</th>
-                <th className="px-4 py-3 text-end font-medium">Cash / Bank</th>
-                <th className="px-4 py-3 text-end font-medium">Udhar</th>
-                <th className="px-4 py-3 text-end font-medium">Actions</th>
-              </tr>
-            </thead>
+        <div className="space-y-3">
+          {permissions.canExportData && (
+            <div className="no-print flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  exportToExcel(`${activeBusiness.name}_Sales_${todayIso()}.xlsx`, [
+                    {
+                      name: 'Invoices',
+                      rows: data.invoices.map((inv) => ({
+                        Number: inv.number,
+                        Type: inv.kind,
+                        Date: inv.date,
+                        Customer: inv.partyName,
+                        Total: inv.total,
+                        PaidCash: inv.paidCash,
+                        PaidBank: inv.paidBank,
+                        Udhar: inv.udharAmount,
+                        User: inv.actor,
+                        Device: inv.deviceName,
+                        Note: inv.note || '',
+                      })),
+                    },
+                  ])
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium"
+              >
+                <Download className="w-3.5 h-3.5" /> {lang === 'ur' ? 'ایکسل' : 'Excel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerPrint(`${activeBusiness.name}_Sales_${todayIso()}`)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium"
+              >
+                <Printer className="w-3.5 h-3.5" /> {lang === 'ur' ? 'پرنٹ / پی ڈی ایف' : 'Print / PDF'}
+              </button>
+            </div>
+          )}
+          <div className="print-sheet rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+            <div className="px-4 pt-3">
+              <PrintBrandHeader
+                business={activeBusiness}
+                title={lang === 'ur' ? 'فروخت اور رسیدوں کی رپورٹ' : 'Sales & Invoices Report'}
+                subtitle={`${data.invoices.length} ${lang === 'ur' ? 'رسیدیں' : 'invoices'}`}
+                lang={lang}
+              />
+            </div>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-100 dark:border-slate-800 text-xs text-slate-500">
+                  <th className="px-4 py-3 text-start font-medium">Number</th>
+                  <th className="px-4 py-3 text-start font-medium">Date</th>
+                  <th className="px-4 py-3 text-start font-medium">Customer</th>
+                  <th className="px-4 py-3 text-end font-medium">Total</th>
+                  <th className="px-4 py-3 text-end font-medium">Cash / Bank</th>
+                  <th className="px-4 py-3 text-end font-medium">Udhar</th>
+                  <th className="px-4 py-3 text-start font-medium">{lang === 'ur' ? 'صارف / آلہ' : 'User / Device'}</th>
+                  <th className="no-print px-4 py-3 text-end font-medium">{lang === 'ur' ? 'عمل' : 'Actions'}</th>
+                </tr>
+              </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {data.invoices.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-400">No invoices yet.</td></tr>
+                <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">{lang === 'ur' ? 'ابھی کوئی رسید موجود نہیں۔' : 'No invoices yet.'}</td></tr>
               ) : (
                 data.invoices.map((inv) => (
                   <tr key={inv.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
@@ -459,15 +552,23 @@ export const POSView: React.FC = () => {
                     <td className="px-4 py-2.5 text-end font-mono tabular-nums font-medium">{formatMoney(inv.total, cur)}</td>
                     <td className="px-4 py-2.5 text-end font-mono tabular-nums text-xs">{formatMoney(inv.paidCash + inv.paidBank, cur)}</td>
                     <td className="px-4 py-2.5 text-end font-mono tabular-nums text-amber-600 dark:text-amber-400">{inv.udharAmount > 0 ? formatMoney(inv.udharAmount, cur) : '—'}</td>
-                    <td className="px-4 py-2.5 text-end space-x-2 whitespace-nowrap">
-                      <button type="button" onClick={() => setReceiptInvoice(inv)} className="text-xs text-teal-700 dark:text-teal-400 hover:underline">Receipt</button>
-                      <button type="button" onClick={() => softDelete('invoice', inv.id)} className="text-xs text-rose-600 hover:underline">Trash</button>
+                    <td className="px-4 py-2.5 text-xs text-slate-500 whitespace-nowrap">
+                      <span className="font-medium text-slate-700 dark:text-slate-300">{inv.actor || '—'}</span>
+                      {inv.deviceName ? ` · ${inv.deviceName}` : ''}
+                    </td>
+                    <td className="no-print px-4 py-2.5 text-end space-x-2 whitespace-nowrap">
+                      <button type="button" onClick={() => setReceiptInvoice(inv)} className="text-xs text-teal-700 dark:text-teal-400 hover:underline">{lang === 'ur' ? 'رسید' : 'Receipt'}</button>
+                      <button type="button" onClick={() => softDelete('invoice', inv.id)} className="text-xs text-rose-600 hover:underline">{lang === 'ur' ? 'حذف' : 'Trash'}</button>
                     </td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
+          <div className="px-4 pb-3">
+            <PrintBrandFooter business={activeBusiness} lang={lang} />
+          </div>
+          </div>
         </div>
       )}
 
@@ -478,8 +579,8 @@ export const POSView: React.FC = () => {
             <div className="no-print flex justify-between items-center">
               <span className="text-xs font-semibold text-slate-500">Printable Receipt</span>
               <div className="flex gap-2">
-                <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white">
-                  <Printer className="w-3.5 h-3.5" /> Print / PDF
+                <button type="button" onClick={() => triggerPrint(`${activeBusiness.name}_Receipt_${receiptInvoice.number}`)} className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white">
+                  <Printer className="w-3.5 h-3.5" /> {lang === 'ur' ? 'پرنٹ / پی ڈی ایف' : 'Print / PDF'}
                 </button>
                 <button type="button" onClick={() => setReceiptInvoice(null)} className="p-1.5 rounded-lg hover:bg-slate-100">
                   <X className="w-4 h-4" />
@@ -487,11 +588,22 @@ export const POSView: React.FC = () => {
               </div>
             </div>
             <div className="text-center border-b border-dashed border-slate-300 pb-3">
+              {activeBusiness.logoDataUrl && (
+                <img
+                  src={activeBusiness.logoDataUrl}
+                  alt={activeBusiness.name}
+                  className="mx-auto mb-2 h-12 w-12 rounded-lg object-contain border border-slate-200 bg-white p-0.5"
+                />
+              )}
               <h3 className="text-lg font-bold">{activeBusiness.name}</h3>
               {activeBusiness.address && <p className="text-xs text-slate-600">{activeBusiness.address}</p>}
               {activeBusiness.phone && <p className="text-xs font-mono text-slate-600">{activeBusiness.phone}</p>}
               <p className="mt-1 text-xs font-mono">{receiptInvoice.number} · {receiptInvoice.date}</p>
-              <p className="text-xs">Party: {receiptInvoice.partyName}</p>
+              <p className="text-xs">{lang === 'ur' ? 'گاہک' : 'Party'}: {receiptInvoice.partyName}</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                {lang === 'ur' ? 'رسید بنانے والا' : 'Created by'}: <strong className="text-slate-700">{receiptInvoice.actor || '—'}</strong>
+                {receiptInvoice.deviceName ? ` · ${receiptInvoice.deviceName}` : ''}
+              </p>
             </div>
             <table className="w-full text-xs">
               <thead>
@@ -525,8 +637,34 @@ export const POSView: React.FC = () => {
               <BarcodeSvg value={receiptInvoice.number} height={28} fontSize={9} />
             </div>
             <p className="text-center text-[10px] text-slate-500">{activeBusiness.invoiceFooter}</p>
+            <div className="flex items-center justify-center gap-1.5 border-t border-slate-100 pt-2 text-[10px] text-slate-500">
+              <img
+                src={APP_BRAND.logoUrl}
+                alt={APP_BRAND.name}
+                className="h-4 w-4 rounded object-contain"
+              />
+              <span>
+                {lang === 'ur' ? 'تیار کردہ:' : 'Powered by'}{' '}
+                <strong className="text-slate-700">{APP_BRAND.name}</strong>
+              </span>
+            </div>
           </div>
         </div>
+      )}
+
+      {showScanner && (
+        <BarcodeModal
+          initialTab="scan"
+          products={activeProducts}
+          currencySymbol={cur}
+          shopName={activeBusiness.name}
+          lang={lang}
+          onClose={() => setShowScanner(false)}
+          onScanCode={(code) => {
+            processBarcode(code);
+            setShowScanner(false);
+          }}
+        />
       )}
     </div>
   );

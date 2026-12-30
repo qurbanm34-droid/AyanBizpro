@@ -6,6 +6,25 @@ export type ServerUserRole = 'developer' | 'admin' | 'staff';
 export type StaffRoleName = 'Owner' | 'Manager' | 'Salesperson' | 'Stock Manager' | 'Accountant';
 export type BusinessApprovalStatus = 'pending' | 'approved' | 'suspended';
 
+export const ALLOWED_PERMISSION_KEYS = [
+  'canSell',
+  'canEditStock',
+  'canManagePurchases',
+  'canEditKhata',
+  'canManageCashBank',
+  'canManageExpenses',
+  'canManageRoznamcha',
+  'canViewReports',
+  'canExportData',
+  'canDelete',
+  'canRestoreTrash',
+  'canPermanentDelete',
+  'canManageSettings',
+] as const;
+
+export type PermissionKey = (typeof ALLOWED_PERMISSION_KEYS)[number];
+export type UserPermissionOverrides = Partial<Record<PermissionKey, boolean>>;
+
 export interface ServerUser {
   id: string;
   username: string;
@@ -16,6 +35,7 @@ export interface ServerUser {
   staffRole: StaffRoleName;
   businessId: string | null;
   active: boolean;
+  permissions?: UserPermissionOverrides;
   createdAt: string;
 }
 
@@ -26,6 +46,7 @@ export interface ServerBusiness {
   phone: string;
   status: BusinessApprovalStatus;
   maxUsers: number;
+  joinCode?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -162,6 +183,20 @@ export function sanitizeString(raw: unknown, maxLen = 120): string {
   return raw.trim().slice(0, maxLen);
 }
 
+export function sanitizePermissions(raw: unknown): UserPermissionOverrides | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const src = raw as Record<string, unknown>;
+  const out: UserPermissionOverrides = {};
+  let hasAny = false;
+  for (const key of ALLOWED_PERMISSION_KEYS) {
+    if (typeof src[key] === 'boolean') {
+      out[key] = src[key] as boolean;
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
 export function publicUser(u: ServerUser) {
   return {
     id: u.id,
@@ -171,6 +206,7 @@ export function publicUser(u: ServerUser) {
     staffRole: u.staffRole,
     businessId: u.businessId,
     active: u.active,
+    permissions: u.permissions || {},
     createdAt: u.createdAt,
   };
 }
@@ -181,4 +217,14 @@ export function isEnvDevConfigured(): boolean {
 
 export function makeServerId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+export function generateJoinCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let part = '';
+  const bytes = crypto.randomBytes(6);
+  for (let i = 0; i < 6; i++) {
+    part += chars[bytes[i] % chars.length];
+  }
+  return `IPK-${part}`;
 }
