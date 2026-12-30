@@ -716,8 +716,34 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
       },
       appType: 'spa',
+    });
+    // Vite 8 injects /@vite/client which calls transport.connect() unconditionally
+    // even when hmr/ws are false in middleware mode; disable only the WS connect call
+    // while keeping CSS updateStyle, createHotContext, and injectQuery intact.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) return next();
+        const patched = result.code
+          .replace(
+            /transport\.connect\(createHMRHandler\(handleMessage\)\);?/g,
+            '/* HMR WebSocket disabled in middleware mode */',
+          )
+          .replace(
+            /throw new SendBeforeConnectError\("send was called before connect"\);?/g,
+            'return;',
+          )
+          .replace(
+            /wsTransport\.send\(data\);?/g,
+            '/* HMR send disabled in middleware mode */',
+          );
+        res.type('application/javascript').setHeader('Cache-Control', 'no-cache').send(patched);
+      } catch {
+        next();
+      }
     });
     app.use(vite.middlewares);
   } else {
