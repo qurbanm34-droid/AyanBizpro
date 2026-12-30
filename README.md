@@ -41,11 +41,16 @@ npm run build
 - `data/` (local server JSON database storing hashed passwords and synced business data) is excluded via `.gitignore`. **Back up `data/ipkbizpro-server.json` separately on your server.**
 - Never commit `.env` files to GitHub.
 
-## Packaging as Android `.apk` or Windows `.exe`
+## Packaging as Android `.apk` or Windows `.exe` (With Own Data Folder)
+This repo includes starter configs for both native wrappers:
+- **Windows `.exe` (`electron/main.cjs`, `electron/preload.cjs`):** Saves data automatically inside `<exe-folder>/IPKbizpro-Data/IPKbizpro_LiveData.json` (portable mode, falling back to `%APPDATA%/IPKbizpro/IPKbizpro-Data` if the install folder is read-only).
+- **Android `.apk` (`capacitor.config.json`):** Configured for `Documents/IPKbizpro/IPKbizpro_LiveData.json` (Android Scoped Storage compliant).
+- **PC ↔ Mobile Sync Over Internet:** Both `.exe` and `.apk` sync with the same deployed server (`/api/sync/pull` + `/api/sync/push`) using pull-merge-push and automatically mirror the merged data back into their local folder.
+
 1. Deploy the app to a permanent HTTPS URL (Cloud Run, Railway, Render, or your VPS).
 2. **Android `.apk` / `.aab`:**
    - **Fastest:** Paste the live HTTPS URL into [PWABuilder](https://www.pwabuilder.com/) → **Package for Stores → Android**.
-   - **Native:** Wrap with **Capacitor** (`@capacitor/core`, `@capacitor/android`) and build in Android Studio.
+   - **Native (with folder bridge):** Install `@capacitor/core`, `@capacitor/cli`, `@capacitor/android`, `@capacitor/filesystem`, then run `npx cap sync android` and build in Android Studio.
 3. **Windows `.exe` / `.msix`:**
    - **Fastest:** Use [PWABuilder](https://www.pwabuilder.com/) → **Package for Stores → Windows**.
-   - **Full `.exe`:** Wrap the live URL or `dist/` build with **Electron** (`electron-builder`) or **Tauri**.
+   - **Portable `.exe` (with `IPKbizpro-Data` folder):** Install `electron` & `electron-builder` on your PC and point `"main": "electron/main.cjs"` to package the `.exe`.

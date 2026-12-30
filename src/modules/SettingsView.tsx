@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   HardDrive,
   Trash2,
+  FolderSync,
 } from 'lucide-react';
 import {useERP} from '../store/ERPContext';
 import type {StaffRole, UiScale} from '../types/erp';
@@ -51,6 +52,14 @@ export const SettingsView: React.FC = () => {
     saveLocalOfflineBackup,
     restoreLocalOfflineBackup,
     deleteLocalOfflineBackup,
+    folderSyncMode,
+    linkedFolderName,
+    lastFolderSaveAt,
+    folderSyncError,
+    linkLocalFolder,
+    unlinkLocalFolder,
+    saveToLocalFolderNow,
+    loadFromLocalFolderNow,
     exportBusinessLanPacket,
     importLanPacket,
     addEscrowEntry,
@@ -710,6 +719,85 @@ export const SettingsView: React.FC = () => {
                 ))
               )}
             </div>
+          </div>
+
+          {/* Local App Folder Sync (PC .exe / Mobile .apk / Chrome & Edge Folder) */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold flex items-center gap-2">
+                  <FolderSync className="w-4 h-4 text-teal-700" />
+                  Local App Folder Storage (PC .exe / Mobile .apk)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {folderSyncMode === 'native_exe'
+                    ? 'Desktop .exe mode active — auto-saving inside your IPKbizpro-Data folder.'
+                    : folderSyncMode === 'native_apk'
+                      ? 'Android .apk mode active — auto-saving inside Documents/IPKbizpro.'
+                      : 'Link a folder on your PC (e.g., IPKbizpro-Data) to automatically mirror IPKbizpro_LiveData.json offline. Inside the .exe and .apk apps this connects automatically.'}
+                </p>
+              </div>
+              <span className="text-[11px] font-mono text-slate-500">
+                Mode: {folderSyncMode === 'native_exe' ? 'Windows .exe' : folderSyncMode === 'native_apk' ? 'Android .apk' : folderSyncMode === 'browser_folder' ? 'PC Folder Ready' : 'IndexedDB Only'}
+              </span>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <span className="text-slate-500">Folder: </span>
+                <span className="font-mono font-semibold">{linkedFolderName || 'Not linked yet'}</span>
+                {lastFolderSaveAt && (
+                  <span className="ms-3 text-slate-500 font-mono">
+                    Last saved: {lastFolderSaveAt.slice(0, 16).replace('T', ' ')}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(folderSyncMode === 'browser_folder' || folderSyncMode === 'native_exe' || folderSyncMode === 'native_apk') && (
+                  <button
+                    type="button"
+                    onClick={() => void linkLocalFolder()}
+                    className="rounded-lg bg-teal-700 hover:bg-teal-800 px-3 py-1.5 text-xs font-semibold text-white"
+                  >
+                    {linkedFolderName ? (folderSyncMode === 'browser_folder' ? 'Change Folder' : 'Verify Folder') : 'Select IPKbizpro Folder'}
+                  </button>
+                )}
+                {linkedFolderName && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void saveToLocalFolderNow(true)}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium"
+                    >
+                      Save Folder Now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void loadFromLocalFolderNow()}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium"
+                    >
+                      Merge from Folder
+                    </button>
+                    {folderSyncMode === 'browser_folder' && (
+                      <button
+                        type="button"
+                        onClick={() => void unlinkLocalFolder()}
+                        className="rounded-lg text-xs text-rose-600 px-2 py-1.5"
+                      >
+                        Disconnect
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            {folderSyncError && (
+              <p className="text-xs text-amber-700 dark:text-amber-400">{folderSyncError}</p>
+            )}
+            <p className="text-[11px] text-slate-500">
+              How PC ↔ Mobile sharing works: your PC (.exe) saves to <code className="font-mono">IPKbizpro-Data/IPKbizpro_LiveData.json</code> and Android (.apk) saves to <code className="font-mono">Documents/IPKbizpro/IPKbizpro_LiveData.json</code>. Whenever internet is available, both connect to the server, merge changes automatically, and update each other&apos;s local folder.
+            </p>
           </div>
 
           {/* Escrow Vault */}

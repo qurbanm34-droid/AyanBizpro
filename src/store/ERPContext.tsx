@@ -54,6 +54,16 @@ import {
   saveOfflineBackup,
   type OfflineBackupRecord,
 } from '../utils/offlineDb';
+import {
+  clearStoredDirectoryHandle,
+  getFolderSyncMode,
+  getNativeFolderLabel,
+  getStoredDirectoryHandle,
+  pickBrowserFolder,
+  readLiveDataFromFolder,
+  writeLiveDataToFolder,
+  type FolderSyncMode,
+} from '../utils/folderSync';
 import {createDefaultBusiness, createDefaultSettings, createEmptyBundle} from './defaults';
 
 export interface ServerUserInfo {
@@ -204,6 +214,16 @@ interface ERPContextValue {
   setServerSession: (token: string, user: ServerUserInfo, business: ServerBusinessInfo | null) => void;
   serverLogout: () => void;
   syncWithServerNow: (direction?: 'both' | 'push' | 'pull') => Promise<void>;
+
+  // Local App Folder Sync (PC .exe / Mobile .apk / Chrome & Edge Folder)
+  folderSyncMode: FolderSyncMode;
+  linkedFolderName: string | null;
+  lastFolderSaveAt: string | null;
+  folderSyncError: string | null;
+  linkLocalFolder: () => Promise<void>;
+  unlinkLocalFolder: () => Promise<void>;
+  saveToLocalFolderNow: (interactive?: boolean) => Promise<void>;
+  loadFromLocalFolderNow: () => Promise<void>;
 }
 
 const ERPContext = createContext<ERPContextValue | null>(null);
@@ -274,6 +294,13 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
   const suppressAutoPushRef = useRef<boolean>(false);
   const hasHydratedQueueRef = useRef<boolean>(false);
   const serverSyncingRef = useRef<boolean>(false);
+
+  // Local App Folder Sync state (PC .exe IPKbizpro-Data / Mobile .apk Documents/IPKbizpro / Browser Folder)
+  const folderSyncMode = useMemo<FolderSyncMode>(() => getFolderSyncMode(), []);
+  const folderHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
+  const [linkedFolderName, setLinkedFolderName] = useState<string | null>(() => getNativeFolderLabel());
+  const [lastFolderSaveAt, setLastFolderSaveAt] = useState<string | null>(null);
+  const [folderSyncError, setFolderSyncError] = useState<string | null>(null);
 
   const toastTimer = useRef<number | null>(null);
   const notify = useCallback((message: string, tone: 'info' | 'success' | 'error' = 'info') => {
@@ -1533,6 +1560,24 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
         }
 
         setServerSyncState('synced');
+        // Mirror freshly merged data back into local IPKbizpro folder (EXE/APK/linked PC folder)
+        if (folderSyncMode === 'native_exe' || folderSyncMode === 'native_apk' || folderHandleRef.current) {
+          const mirrorPayload = JSON.stringify({
+            app: 'IPKbizpro',
+            version: '1.0',
+            exportedAt: new Date().toISOString(),
+            businesses,
+            allBundles: mergedBundle
+              ? {...allBundlesRef.current, [activeBusinessRef.current.id]: mergedBundle}
+              : allBundlesRef.current,
+          });
+          void writeLiveDataToFolder(mirrorPayload, folderHandleRef.current, false).then((res) => {
+            if (res.ok) {
+              setLastFolderSaveAt(new Date().toISOString());
+              setFolderSyncError(null);
+            }
+          });
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Server sync failed.';
         setServerSyncState('error');
@@ -1541,7 +1586,7 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
         serverSyncingRef.current = false;
       }
     },
-    [serverToken, serverUser, serverBusiness?.status, settings.deviceId, settings.deviceName],
+    [serverToken, serverUser, serverBusiness?.status, settings.deviceId, settings.deviceName, folderSyncMode, businesses],
   );
 
   // Automatic multi-device sync triggers: login, reconnect, app reopen/focus, & Service Worker Background Sync
@@ -1596,6 +1641,96 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     }, 2000);
     return () => window.clearTimeout(t);
   }, [allBundles, businesses, serverToken, serverUser, serverBusiness?.status, syncWithServerNow]);
+
+  // Restore saved browser folder handle on mount
+  useEffect(() => {
+    if (folderSyncMode !== 'browser_folder') return;
+    void getStoredDirectoryHandle().then((h) => {
+      if (h) {
+        folderHandleRef.current = h;
+        setLinkedFolderName(h.name);
+      }
+    });
+  }, [folderSyncMode]);
+
+  const saveToLocalFolderNow = useCallback(
+    async (interactive = true) => {
+      const jsonText = JSON.stringify(exportFullWorkspaceJson());
+      const res = await writeLiveDataToFolder(jsonText, folderHandleRef.current, interactive);
+      if (res.ok) {
+        setLastFolderSaveAt(new Date().toISOString());
+        setFolderSyncError(null);
+        if (interactive) notify(`Saved data to ${res.label}`, 'success');
+      } else if (res.error) {
+        setFolderSyncError(res.error);
+        if (interactive) notify(res.error, 'error');
+      }
+    },
+    [exportFullWorkspaceJson, notify],
+  );
+
+  const linkLocalFolder = useCallback(async () => {
+    if (folderSyncMode === 'native_exe' || folderSyncMode === 'native_apk') {
+      await saveToLocalFolderNow(true);
+      return;
+    }
+    try {
+      const {handle, name} = await pickBrowserFolder();
+      folderHandleRef.current = handle;
+      setLinkedFolderName(name);
+      setFolderSyncError(null);
+      const res = await writeLiveDataToFolder(JSON.stringify(exportFullWorkspaceJson()), handle, true);
+      if (res.ok) {
+        setLastFolderSaveAt(new Date().toISOString());
+        notify(`Folder "${name}" linked — auto-saving IPKbizpro_LiveData.json`, 'success');
+      } else if (res.error) {
+        setFolderSyncError(res.error);
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      const msg = err instanceof Error ? err.message : 'Could not link local folder.';
+      setFolderSyncError(msg);
+      notify(msg, 'error');
+    }
+  }, [folderSyncMode, exportFullWorkspaceJson, saveToLocalFolderNow, notify]);
+
+  const unlinkLocalFolder = useCallback(async () => {
+    folderHandleRef.current = null;
+    await clearStoredDirectoryHandle();
+    setLinkedFolderName(getNativeFolderLabel());
+    setFolderSyncError(null);
+    notify('Local folder disconnected', 'info');
+  }, [notify]);
+
+  const loadFromLocalFolderNow = useCallback(async () => {
+    const res = await readLiveDataFromFolder(folderHandleRef.current, true);
+    if (!res.ok || !res.content) {
+      const msg = res.error || 'No IPKbizpro_LiveData.json found in that folder yet.';
+      setFolderSyncError(msg);
+      notify(msg, 'error');
+      return;
+    }
+    try {
+      importBackupJson(res.content, 'merge');
+      setFolderSyncError(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not read folder backup JSON.';
+      setFolderSyncError(msg);
+      notify(msg, 'error');
+    }
+  }, [importBackupJson, notify]);
+
+  // Debounced auto-save to local IPKbizpro folder whenever data changes (EXE / APK / linked PC folder)
+  useEffect(() => {
+    if (!hasHydratedQueueRef.current) return;
+    if (folderSyncMode !== 'native_exe' && folderSyncMode !== 'native_apk' && !folderHandleRef.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void saveToLocalFolderNow(false);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [allBundles, businesses, folderSyncMode, linkedFolderName, saveToLocalFolderNow]);
 
   const runBackupNow = useCallback(
     async (kind: 'rolling_auto' | 'manual', label?: string) => {
@@ -1811,6 +1946,14 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     setServerSession,
     serverLogout,
     syncWithServerNow,
+    folderSyncMode,
+    linkedFolderName,
+    lastFolderSaveAt,
+    folderSyncError,
+    linkLocalFolder,
+    unlinkLocalFolder,
+    saveToLocalFolderNow,
+    loadFromLocalFolderNow,
   };
 
   return <ERPContext.Provider value={value}>{children}</ERPContext.Provider>;
