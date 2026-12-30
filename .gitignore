@@ -8,4 +8,5 @@ coverage/
 !.env.example
 data/
 dev-dist/
+release/
 *.tmp

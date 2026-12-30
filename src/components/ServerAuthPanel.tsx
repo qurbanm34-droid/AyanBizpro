@@ -81,6 +81,8 @@ export const ServerAuthPanel: React.FC = () => {
   const [newBizAdminUser, setNewBizAdminUser] = useState('');
   const [newBizAdminPass, setNewBizAdminPass] = useState('');
   const [newBizMaxUsers, setNewBizMaxUsers] = useState(10);
+  const [devSelectedBizId, setDevSelectedBizId] = useState<string | null>(null);
+  const [devBizUsers, setDevBizUsers] = useState<AdminUserRow[]>([]);
 
   // Admin staff manager state
   const [adminUsers, setAdminUsers] = useState<AdminUserRow[]>([]);
@@ -122,6 +124,38 @@ export const ServerAuthPanel: React.FC = () => {
       // ignore
     }
   }, [serverToken, serverUser?.role]);
+
+  const loadDevBizUsers = useCallback(async (businessId: string) => {
+    if (!serverToken || serverUser?.role !== 'developer') return;
+    try {
+      const res = await fetch(`/api/admin/users?businessId=${encodeURIComponent(businessId)}`, {
+        headers: {Authorization: `Bearer ${serverToken}`},
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {users: AdminUserRow[]};
+      setDevBizUsers(data.users || []);
+    } catch {
+      // ignore
+    }
+  }, [serverToken, serverUser?.role]);
+
+  const handleDevToggleUserActive = async (row: AdminUserRow) => {
+    if (!serverToken || !devSelectedBizId) return;
+    const res = await fetch(`/api/admin/users/${row.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${serverToken}`,
+      },
+      body: JSON.stringify({active: !row.active}),
+    });
+    if (res.ok) {
+      notify(row.active ? `User "${row.username}" denied (disabled)` : `User "${row.username}" allowed (enabled)`, 'info');
+      await loadDevBizUsers(devSelectedBizId);
+    } else {
+      notify('Could not update user access', 'error');
+    }
+  };
 
   const loadAdminUsers = useCallback(async () => {
     if (!serverToken || serverUser?.role !== 'admin') return;
@@ -692,6 +726,21 @@ export const ServerAuthPanel: React.FC = () => {
                       )}
                       <button
                         type="button"
+                        onClick={() => {
+                          if (devSelectedBizId === b.id) {
+                            setDevSelectedBizId(null);
+                            setDevBizUsers([]);
+                          } else {
+                            setDevSelectedBizId(b.id);
+                            void loadDevBizUsers(b.id);
+                          }
+                        }}
+                        className={`rounded border px-2 py-1 text-[11px] font-medium ${devSelectedBizId === b.id ? 'border-teal-700 bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-300' : 'border-slate-300 dark:border-slate-700'}`}
+                      >
+                        Users
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void handleDevSetStatus(b.id, b.status, b.maxUsers + 5)}
                         className="rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px]"
                         title="Increase max users by 5"
@@ -705,6 +754,47 @@ export const ServerAuthPanel: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        {devSelectedBizId && (
+          <div className="rounded-xl border border-teal-200 dark:border-teal-900 bg-teal-50/40 dark:bg-teal-950/20 p-3.5 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold">
+                Allow / Deny Users — {devBusinesses.find((x) => x.id === devSelectedBizId)?.name || devSelectedBizId}
+              </span>
+              <button
+                type="button"
+                onClick={() => {setDevSelectedBizId(null); setDevBizUsers([]);}}
+                className="text-slate-500 hover:underline"
+              >
+                Close
+              </button>
+            </div>
+            <div className="divide-y divide-slate-200/70 dark:divide-slate-800">
+              {devBizUsers.length === 0 ? (
+                <p className="text-xs text-slate-500 py-2">No users found for this business.</p>
+              ) : (
+                devBizUsers.map((u) => (
+                  <div key={u.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-mono font-semibold">{u.username}</span>
+                      <span className="ms-2 text-slate-500">{u.displayName} · {u.role} ({u.staffRole})</span>
+                      <span className={`ms-2 font-semibold ${u.active ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'}`}>
+                        {u.active ? 'Allowed' : 'Denied'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDevToggleUserActive(u)}
+                      className={`rounded px-2.5 py-1 text-[11px] font-semibold ${u.active ? 'border border-rose-300 dark:border-rose-800 text-rose-600' : 'bg-emerald-700 text-white'}`}
+                    >
+                      {u.active ? 'Deny' : 'Allow'}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   }

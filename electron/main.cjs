@@ -5,7 +5,8 @@ const path = require('path');
 // Portable mode: save inside "<exe-folder>/IPKbizpro-Data" when writable,
 // otherwise fall back to "<AppData>/IPKbizpro/IPKbizpro-Data".
 function resolveDataDir() {
-  const portableDir = path.join(path.dirname(app.getPath('exe')), 'IPKbizpro-Data');
+  const exeDir = process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(app.getPath('exe'));
+  const portableDir = path.join(exeDir, 'IPKbizpro-Data');
   try {
     fs.mkdirSync(portableDir, {recursive: true});
     const probe = path.join(portableDir, '.write-test');

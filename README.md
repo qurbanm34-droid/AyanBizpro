@@ -47,10 +47,13 @@ This repo includes starter configs for both native wrappers:
 - **Android `.apk` (`capacitor.config.json`):** Configured for `Documents/IPKbizpro/IPKbizpro_LiveData.json` (Android Scoped Storage compliant).
 - **PC ↔ Mobile Sync Over Internet:** Both `.exe` and `.apk` sync with the same deployed server (`/api/sync/pull` + `/api/sync/push`) using pull-merge-push and automatically mirror the merged data back into their local folder.
 
-1. Deploy the app to a permanent HTTPS URL (Cloud Run, Railway, Render, or your VPS).
-2. **Android `.apk` / `.aab`:**
-   - **Fastest:** Paste the live HTTPS URL into [PWABuilder](https://www.pwabuilder.com/) → **Package for Stores → Android**.
-   - **Native (with folder bridge):** Install `@capacitor/core`, `@capacitor/cli`, `@capacitor/android`, `@capacitor/filesystem`, then run `npx cap sync android` and build in Android Studio.
-3. **Windows `.exe` / `.msix`:**
-   - **Fastest:** Use [PWABuilder](https://www.pwabuilder.com/) → **Package for Stores → Windows**.
-   - **Portable `.exe` (with `IPKbizpro-Data` folder):** Install `electron` & `electron-builder` on your PC and point `"main": "electron/main.cjs"` to package the `.exe`.
+1. **Download `.exe` & `.apk` Directly from GitHub Actions:**
+   - Push this repo to GitHub (`main` or `master`).
+   - Open the **Actions** tab on GitHub.
+   - Wait for **Build Windows EXE (IPKbizpro)** and **Build Android APK (IPKbizpro)** to turn green.
+   - Download **`IPKbizpro-Windows-EXE`** (`IPKbizpro-Portable.exe` & `IPKbizpro-Setup.exe`) and **`IPKbizpro-Android-APK`** (`app-debug.apk`).
+2. **Developer ID (Allow / Deny Businesses & Users):**
+   - Open **Settings → Login, Sync & Backup** → **First-Run Developer Setup** (or set `DEV_ADMIN_USERNAME` / `DEV_ADMIN_PASSWORD` in server secrets).
+   - Approve/Suspend businesses and click **Users** on any business row to directly **Allow / Deny** individual Admin or Staff accounts.
+3. **Optional Live Server URL for Packaging:**
+   - Set `IPK_APP_URL` in the `.exe` environment if you want it to load a deployed HTTPS server directly for online multi-device sync and AI routes.

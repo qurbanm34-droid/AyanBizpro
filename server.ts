@@ -629,7 +629,7 @@ async function startServer() {
     if (s.role === 'admin' && target.businessId !== s.businessId) {
       return res.status(403).json({error: 'Cannot manage users from another business.'});
     }
-    if (typeof req.body?.active === 'boolean' && target.role !== 'admin') {
+    if (typeof req.body?.active === 'boolean' && (s.role === 'developer' ? target.role !== 'developer' : target.role !== 'admin')) {
       target.active = req.body.active;
     }
     const allowedStaffRoles: StaffRoleName[] = ['Owner', 'Manager', 'Salesperson', 'Stock Manager', 'Accountant'];
