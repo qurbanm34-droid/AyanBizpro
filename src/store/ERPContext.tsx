@@ -198,7 +198,7 @@ interface ERPContextValue {
   exportFullWorkspaceJson: () => Record<string, unknown>;
   restoreFullWorkspaceJson: (raw: Record<string, unknown>) => void;
   previewBackupJson: (rawText: string) => ParsedBackupResult;
-  importBackupJson: (rawText: string, mode: 'merge' | 'replace') => ParsedBackupResult;
+  importBackupJson: (rawText: string, mode: 'merge' | 'replace', intoActiveBusiness?: boolean) => ParsedBackupResult;
   exportBusinessLanPacket: () => string;
   importLanPacket: (jsonStr: string) => void;
 
@@ -1363,16 +1363,25 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
 
   const restoreFullWorkspaceJson = useCallback(
     (raw: Record<string, unknown>) => {
-      if (Array.isArray(raw.businesses) && raw.businesses.length > 0) {
-        setBusinesses(raw.businesses as BusinessProfile[]);
-      }
-      if (raw.allBundles && typeof raw.allBundles === 'object') {
-        setAllBundles(raw.allBundles as Record<string, BusinessDataBundle>);
+      try {
+        const parsed = parseAnyBackupJson(JSON.stringify(raw), activeBusiness);
+        if (parsed.businesses.length > 0) {
+          setBusinesses(parsed.businesses);
+          setSettings((prev) => ({...prev, activeBusinessId: parsed.businesses[0].id}));
+        }
+        setAllBundles(parsed.bundles);
+      } catch {
+        if (Array.isArray(raw.businesses) && raw.businesses.length > 0) {
+          setBusinesses(raw.businesses as BusinessProfile[]);
+        }
+        if (raw.allBundles && typeof raw.allBundles === 'object') {
+          setAllBundles(raw.allBundles as Record<string, BusinessDataBundle>);
+        }
       }
       logAudit('RESTORE_BACKUP', 'Backup', 'Restored full workspace backup JSON');
-      notify('Workspace backup restored successfully', 'success');
+      notify(settings.language === 'ur' ? 'بیک اپ کامیابی سے بحال ہو گیا' : 'Workspace backup restored successfully', 'success');
     },
-    [logAudit, notify],
+    [activeBusiness, logAudit, notify, settings.language],
   );
 
   const previewBackupJson = useCallback(
@@ -1383,7 +1392,7 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
   );
 
   const importBackupJson = useCallback(
-    (rawText: string, mode: 'merge' | 'replace'): ParsedBackupResult => {
+    (rawText: string, mode: 'merge' | 'replace', intoActiveBusiness = false): ParsedBackupResult => {
       const parsed = parseAnyBackupJson(rawText, activeBusiness);
       if (mode === 'replace') {
         if (parsed.businesses.length > 0) {
@@ -1391,6 +1400,16 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
           setSettings((prev) => ({...prev, activeBusinessId: parsed.businesses[0].id}));
         }
         setAllBundles(parsed.bundles);
+      } else if (intoActiveBusiness && Object.keys(parsed.bundles).length > 0) {
+        setAllBundles((prev) => {
+          const next = {...prev};
+          let target = next[activeBusiness.id] || createEmptyBundle(activeBusiness.id);
+          for (const incoming of Object.values(parsed.bundles)) {
+            target = mergeBundles(target, incoming);
+          }
+          next[activeBusiness.id] = target;
+          return next;
+        });
       } else {
         setBusinesses((prev) => {
           const map = new Map(prev.map((b) => [b.id, b]));
@@ -1400,6 +1419,19 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
           });
           return Array.from(map.values());
         });
+        const currentBundle = allBundles[activeBusiness.id];
+        const currentIsEmpty =
+          !currentBundle ||
+          currentBundle.products.length +
+            currentBundle.parties.length +
+            currentBundle.ledgerEntries.length +
+            currentBundle.invoices.length +
+            currentBundle.purchases.length +
+            currentBundle.expenses.length +
+            currentBundle.roznamcha.length +
+            currentBundle.diary.length ===
+            0;
+        const importedIds = Object.keys(parsed.bundles);
         setAllBundles((prev) => {
           const next = {...prev};
           for (const [bizId, incoming] of Object.entries(parsed.bundles)) {
@@ -1407,16 +1439,30 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
           }
           return next;
         });
+        if (currentIsEmpty && importedIds.length > 0 && !importedIds.includes(activeBusiness.id)) {
+          setSettings((prev) => ({...prev, activeBusinessId: importedIds[0]}));
+        }
       }
+      const rozCount = parsed.counts.roznamcha || 0;
+      const expCount = parsed.counts.expenses || 0;
+      const detailParts: string[] = [];
+      if (rozCount > 0) detailParts.push(settings.language === 'ur' ? `روزنامچہ: ${rozCount}` : `Cashbook: ${rozCount}`);
+      if (expCount > 0) detailParts.push(settings.language === 'ur' ? `اخراجات: ${expCount}` : `Expenses: ${expCount}`);
+      const detailSuffix = detailParts.length > 0 ? ` (${detailParts.join(' · ')})` : '';
       logAudit(
         'IMPORT_BACKUP_JSON',
         'Backup',
-        `${mode.toUpperCase()} import (${parsed.format}): ${parsed.totalRecords} records`,
+        `${mode.toUpperCase()} import (${parsed.format}): ${parsed.totalRecords} records${detailSuffix}`,
       );
-      notify(`Imported ${parsed.totalRecords} records (${mode})`, 'success');
+      notify(
+        settings.language === 'ur'
+          ? `${parsed.totalRecords} ریکارڈ امپورٹ ہو گئے${detailSuffix}`
+          : `Imported ${parsed.totalRecords} records (${mode})${detailSuffix}`,
+        'success',
+      );
       return parsed;
     },
-    [activeBusiness, logAudit, notify],
+    [activeBusiness, allBundles, logAudit, notify, settings.language],
   );
 
   // Load IndexedDB Offline Backup Vault & queued sync count on mount

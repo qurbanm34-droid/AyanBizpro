@@ -18,6 +18,14 @@ import type {
 } from '../types/erp';
 import {createDefaultBusiness, createEmptyBundle} from '../store/defaults';
 import {makeId, todayIso} from './export';
+import {detectSmartExpenseCategory} from './expenseSmart';
+
+export interface JsonDiagnosticReport {
+  topLevelKeys: string[];
+  arrays: {key: string; count: number; sampleKeys: string[]}[];
+  roznamchaMatchedKeys: string[];
+  expenseMatchedKeys: string[];
+}
 
 export interface ParsedBackupResult {
   format: 'ipkbizpro_full' | 'lan_packet' | 'generic_json';
@@ -26,6 +34,7 @@ export interface ParsedBackupResult {
   counts: Record<string, number>;
   totalRecords: number;
   warnings: string[];
+  diagnostics?: JsonDiagnosticReport;
 }
 
 function normalizeKey(k: string): string {
@@ -50,10 +59,26 @@ function asArray(rawVal: unknown): Record<string, unknown>[] {
   if (Array.isArray(val)) return val.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) as Record<string, unknown>[];
   if (val && typeof val === 'object') {
     const entries = Object.entries(val as Record<string, unknown>);
-    if (entries.length > 0 && entries.every(([, v]) => v && typeof v === 'object' && !Array.isArray(v))) {
-      return entries.map(([k, v]) => {
+    const objEntries = entries.filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v));
+    if (objEntries.length > 0 && objEntries.length === entries.length) {
+      return objEntries.map(([k, v]) => {
         const obj = v as Record<string, unknown>;
-        return obj.id !== undefined || obj._id !== undefined ? obj : {id: k, ...obj};
+        return {
+          _mapKey: k,
+          ...(obj.id !== undefined || obj._id !== undefined ? {} : {id: k}),
+          ...obj,
+        };
+      });
+    }
+    // Map with mixed primitive metadata (e.g., { version: 1, "2026-01-10": { ... } })
+    if (objEntries.length > 0 && objEntries.some(([k]) => /^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(k) || /^\d{1,2}[-/]\d{1,2}[-/]\d{4}/.test(k))) {
+      return objEntries.map(([k, v]) => {
+        const obj = v as Record<string, unknown>;
+        return {
+          _mapKey: k,
+          ...(obj.id !== undefined || obj._id !== undefined ? {} : {id: k}),
+          ...obj,
+        };
       });
     }
   }
@@ -160,46 +185,73 @@ function pickStr(obj: Record<string, unknown>, keys: string[], fallback = ''): s
   return v !== undefined ? str(v, fallback) : fallback;
 }
 
-function normalizeDate(raw: unknown, fallback = todayIso()): string {
-  if (!hasValue(raw)) return fallback;
+function tryNormalizeDate(raw: unknown): string | null {
+  if (!hasValue(raw)) return null;
 
   // Firestore Timestamp objects
   if (typeof raw === 'object' && raw !== null) {
     const ts = raw as {seconds?: number; _seconds?: number};
     const sec = ts.seconds ?? ts._seconds;
-    if (typeof sec === 'number' && Number.isFinite(sec)) {
+    if (typeof sec === 'number' && Number.isFinite(sec) && sec >= 100000000) {
       return new Date(sec * 1000).toISOString().slice(0, 10);
     }
-    return fallback;
+    return null;
   }
 
-  // Numeric Unix timestamps (seconds or milliseconds)
+  // Numeric dates: compact YYYYMMDD or Unix timestamps (ignore small auto-increment IDs like 1, 2, 42)
   if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const intVal = Math.trunc(raw);
+    if (intVal >= 19900101 && intVal <= 21001231) {
+      const ds = String(intVal);
+      if (ds.length === 8) {
+        const mo = Number(ds.slice(4, 6));
+        const dy = Number(ds.slice(6, 8));
+        if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
+          return `${ds.slice(0, 4)}-${ds.slice(4, 6)}-${ds.slice(6, 8)}`;
+        }
+      }
+    }
+    if (raw < 100000000) return null;
     const ms = raw > 1e12 ? raw : raw * 1000;
     const d = new Date(ms);
-    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-    return fallback;
+    if (!Number.isNaN(d.getTime()) && d.getUTCFullYear() >= 1990 && d.getUTCFullYear() <= 2100) {
+      return d.toISOString().slice(0, 10);
+    }
+    return null;
   }
 
   const s = String(raw).trim();
-  if (!s) return fallback;
+  if (!s) return null;
 
-  // Pure numeric timestamp string
+  // Compact YYYYMMDD string
+  const compactMatch = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (compactMatch) {
+    const yr = Number(compactMatch[1]);
+    const mo = Number(compactMatch[2]);
+    const dy = Number(compactMatch[3]);
+    if (yr >= 1990 && yr <= 2100 && mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
+      return `${compactMatch[1]}-${compactMatch[2]}-${compactMatch[3]}`;
+    }
+  }
+
+  // Pure numeric timestamp string (10..13 digits)
   if (/^\d{10,13}$/.test(s)) {
     const n = Number(s);
     const ms = n > 1e12 ? n : n * 1000;
     const d = new Date(ms);
-    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+    if (!Number.isNaN(d.getTime()) && d.getUTCFullYear() >= 1990 && d.getUTCFullYear() <= 2100) {
+      return d.toISOString().slice(0, 10);
+    }
   }
 
   // Already YYYY-MM-DD (or ISO string starting with YYYY-MM-DD)
-  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  const isoMatch = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
   if (isoMatch) {
     return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
   }
 
   // DD/MM/YYYY or DD-MM-YYYY (common in Pakistan/South Asia backups)
-  const dmyMatch = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  const dmyMatch = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
   if (dmyMatch) {
     const a = Number(dmyMatch[1]);
     const b = Number(dmyMatch[2]);
@@ -210,11 +262,21 @@ function normalizeDate(raw: unknown, fallback = todayIso()): string {
     return `${yr}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   }
 
+  // Embedded YYYY-MM-DD inside ID strings like "roz_2026-01-15"
+  const embeddedIso = s.match(/(\d{4}-\d{2}-\d{2})/);
+  if (embeddedIso) {
+    return embeddedIso[1];
+  }
+
   const parsed = new Date(s);
-  if (!Number.isNaN(parsed.getTime())) {
+  if (!Number.isNaN(parsed.getTime()) && parsed.getUTCFullYear() >= 1990 && parsed.getUTCFullYear() <= 2100) {
     return parsed.toISOString().slice(0, 10);
   }
-  return fallback;
+  return null;
+}
+
+function normalizeDate(raw: unknown, fallback = todayIso()): string {
+  return tryNormalizeDate(raw) ?? fallback;
 }
 
 function collectMatchingArrays(obj: Record<string, unknown>, keyAliases: string[]): Record<string, unknown>[] {
@@ -230,6 +292,137 @@ function collectMatchingArrays(obj: Record<string, unknown>, keyAliases: string[
     }
   }
   return out;
+}
+
+const ROZNAMCHA_KEYS = [
+  'roznamcha', 'roznamchas', 'roznamchaEntries', 'roznamchaEntry', 'roznamchaList',
+  'roznamchaData', 'roznamchaDays', 'roznamchaDay', 'roznamchaRecords', 'roznamchaRecord',
+  'roznamchaHistory', 'roznamchaLogs', 'dailyRoznamcha', 'rozNamcha', 'roz',
+  'cashbook', 'cashbooks', 'cashbookEntries', 'cashbookEntry', 'cashbookList',
+  'cashbookData', 'cashbookDays', 'cashbookDay', 'cashbookRecords', 'cashbookRecord',
+  'cashbookHistory', 'cashbookLogs', 'dailyCashbook', 'dailyCashbooks', 'dailyCashbookEntries',
+  'dailyBook', 'dailyBooks', 'dailyBookEntries', 'daybook', 'daybooks', 'daybookEntries',
+  'dailyCash', 'dailyCashEntries', 'dailyCashRecords', 'dailyCashLogs',
+  'dailyClosing', 'dailyClosings', 'dailyClosingRecords',
+  'dailySale', 'dailySales', 'dailySummary', 'dailySummaries',
+  'dailyRecord', 'dailyRecords', 'dailyReport', 'dailyReports',
+  'dailyHistory', 'dailyLog', 'dailyLogs', 'dailyRegister', 'dailyTotals',
+  'dailySheet', 'dailySheets', 'cashRegister', 'cashRegisterEntries',
+  'cashLog', 'cashLogs', 'cashHistory', 'cashRecords', 'cashSummary', 'cashClosing',
+  'closingHistory', 'closingRecords', 'dayClosings', 'daySummaries',
+  'galla', 'gallaHistory', 'gallaRecords', 'gallaEntries',
+  'shiftLogs', 'shiftRecords', 'shifts',
+];
+
+const NESTED_ARRAY_CONTAINERS = [
+  'entries', 'items', 'records', 'rows', 'list', 'data', 'days', 'history', 'logs', 'values', 'docs',
+];
+
+function looksLikeRoznamchaRecord(r: Record<string, unknown>): boolean {
+  const keys = Object.keys(r).map(normalizeKey);
+  const scoreKeys = new Set([
+    'openingbalance', 'endingbalance', 'opening', 'closing', 'starting', 'ending',
+    'pocketmorning', 'pocketnight', 'cashtobank', 'otheroutflow', 'shopexpenses',
+    'extraexpenses', 'calculatedsale', 'calcsale', 'totalsale', 'dailysale',
+    'morningcash', 'nightcash', 'gallastart', 'gallaend', 'cashinhand', 'openingcash', 'closingcash',
+    'totaloutflow', 'shopexpense', 'extraexpense', 'kharcha',
+  ]);
+  return keys.some((k) => scoreKeys.has(k));
+}
+
+function collectRoznamchaRecords(
+  root: Record<string, unknown>,
+  extraRoot?: Record<string, unknown>,
+): {records: Record<string, unknown>[]; matchedKeys: string[]} {
+  const wanted = new Set(ROZNAMCHA_KEYS.map(normalizeKey));
+  const containerKeys = new Set(NESTED_ARRAY_CONTAINERS.map(normalizeKey));
+  const matchedKeys = new Set<string>();
+  const visitedObjects = new WeakSet<object>();
+  const results: Record<string, unknown>[] = [];
+  const seenSignatures = new Set<string>();
+
+  const pushUnique = (items: Record<string, unknown>[], label: string) => {
+    let added = 0;
+    for (const item of items) {
+      const sig = (() => {
+        try {
+          return JSON.stringify(item);
+        } catch {
+          return '';
+        }
+      })();
+      if (sig && seenSignatures.has(sig)) continue;
+      if (sig) seenSignatures.add(sig);
+      results.push(item);
+      added += 1;
+    }
+    if (added > 0) matchedKeys.add(label);
+  };
+
+  const extractFromMatchedValue = (rawVal: unknown, label: string) => {
+    const val = tryParseJsonString(rawVal);
+    if (!val || typeof val !== 'object') return;
+    if (Array.isArray(val)) {
+      const arr = val.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) as Record<string, unknown>[];
+      pushUnique(arr, label);
+      return;
+    }
+    const obj = val as Record<string, unknown>;
+    // Check nested array wrappers like { cashbook: { entries: [...] } }
+    let foundNested = false;
+    for (const [k, v] of Object.entries(obj)) {
+      if (containerKeys.has(normalizeKey(k))) {
+        const inner = asArray(v);
+        if (inner.length > 0) {
+          pushUnique(inner, `${label}.${k}`);
+          foundNested = true;
+        }
+      }
+    }
+    if (foundNested) return;
+    // Plain date-keyed or id-keyed map object
+    const mapped = asArray(obj);
+    if (mapped.length > 0) {
+      pushUnique(mapped, label);
+    }
+  };
+
+  const scan = (node: Record<string, unknown>, depth: number, prefix: string) => {
+    if (!node || typeof node !== 'object' || visitedObjects.has(node) || depth > 3) return;
+    visitedObjects.add(node);
+
+    for (const [k, v] of Object.entries(node)) {
+      const nk = normalizeKey(k);
+      const path = prefix ? `${prefix}.${k}` : k;
+      if (wanted.has(nk)) {
+        extractFromMatchedValue(v, path);
+        continue;
+      }
+      // Recurse into nested objects (skip unrelated known large arrays)
+      if (depth < 3 && v && typeof v === 'object' && !Array.isArray(v)) {
+        const skip = new Set(['products', 'parties', 'invoices', 'purchases', 'ledgerentries', 'expenses', 'diary', 'auditlogs', 'trash', 'settings', 'businesses']);
+        if (!skip.has(nk)) {
+          scan(v as Record<string, unknown>, depth + 1, path);
+        }
+      } else if (depth === 0 && Array.isArray(v) && v.length > 0) {
+        // Fallback: detect unnamed cashbook table inside generic arrays (only if majority look like Roznamcha rows)
+        const skip = new Set(['products', 'items', 'stock', 'parties', 'customers', 'suppliers', 'invoices', 'sales', 'bills', 'purchases', 'ledger', 'ledgerentries', 'khata', 'expenses', 'diary', 'notes', 'staff', 'users', 'accounts', 'trash', 'auditlogs']);
+        if (!skip.has(nk)) {
+          const objs = v.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) as Record<string, unknown>[];
+          if (objs.length > 0 && objs.filter(looksLikeRoznamchaRecord).length >= Math.ceil(objs.length * 0.6)) {
+            pushUnique(objs, path);
+          }
+        }
+      }
+    }
+  };
+
+  scan(root, 0, '');
+  if (extraRoot && extraRoot !== root) {
+    scan(extraRoot, 0, '');
+  }
+
+  return {records: results, matchedKeys: Array.from(matchedKeys)};
 }
 
 function normalizePhone(raw: string): string {
@@ -445,58 +638,330 @@ function normalizeInvoice(r: Record<string, unknown>, businessId: string): Invoi
   };
 }
 
+const EXPENSE_KEYS = [
+  'expenses', 'expense', 'expenseList', 'expenseEntries', 'expenseRecords', 'expenseHistory', 'expenseLogs', 'expenseData',
+  'dailyExpenses', 'dailyExpense', 'dailyExp', 'dailyExpenseList', 'dailyExpenseEntries',
+  'kharcha', 'kharchay', 'kharch', 'kharchaList', 'kharchaEntries', 'dailyKharcha', 'shopKharcha',
+  'akhrajaat', 'akhrajat', 'akhrajatList', 'dailyAkhrajaat', 'dailyAkhrajat',
+  'roznamchaExpenses', 'cashbookExpenses', 'cashExpenses', 'shopExpenses', 'extraExpenses',
+  'masham', 'mashamExpenses', 'foodExpenses', 'kitchenExpenses', 'khanaExpenses',
+  'expensesJson', 'expenseJson', 'kharchaJson', 'akhrajaatJson', 'akhrajatJson',
+  'spendings', 'spending', 'spends', 'outflows',
+];
+
+function collectExpenseRecords(
+  root: Record<string, unknown>,
+  extraRoot?: Record<string, unknown>,
+): {records: Record<string, unknown>[]; matchedKeys: string[]} {
+  const wanted = new Set(EXPENSE_KEYS.map(normalizeKey));
+  const containerKeys = new Set(NESTED_ARRAY_CONTAINERS.map(normalizeKey));
+  const matchedKeys = new Set<string>();
+  const visited = new WeakSet<object>();
+  const results: Record<string, unknown>[] = [];
+  const seenSig = new Set<string>();
+
+  const pushUnique = (items: Record<string, unknown>[], label: string) => {
+    let added = 0;
+    for (const it of items) {
+      let sig = '';
+      try { sig = JSON.stringify(it); } catch { /* ignore */ }
+      if (sig && seenSig.has(sig)) continue;
+      if (sig) seenSig.add(sig);
+      results.push(it);
+      added += 1;
+    }
+    if (added > 0) matchedKeys.add(label);
+  };
+
+  const scan = (node: Record<string, unknown>, depth: number, prefix: string) => {
+    if (!node || typeof node !== 'object' || visited.has(node) || depth > 3) return;
+    visited.add(node);
+    for (const [k, v] of Object.entries(node)) {
+      const nk = normalizeKey(k);
+      const path = prefix ? `${prefix}.${k}` : k;
+      if (wanted.has(nk)) {
+        const parsedVal = tryParseJsonString(v);
+        if (Array.isArray(parsedVal)) {
+          pushUnique(parsedVal.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) as Record<string, unknown>[], path);
+        } else if (parsedVal && typeof parsedVal === 'object') {
+          const obj = parsedVal as Record<string, unknown>;
+          let found = false;
+          for (const [ck, cv] of Object.entries(obj)) {
+            if (containerKeys.has(normalizeKey(ck))) {
+              const inner = asArray(cv);
+              if (inner.length > 0) {
+                pushUnique(inner, `${path}.${ck}`);
+                found = true;
+              }
+            }
+          }
+          if (!found) {
+            const mapped = asArray(obj);
+            if (mapped.length > 0) pushUnique(mapped, path);
+          }
+        }
+        continue;
+      }
+      if (depth < 3 && v && typeof v === 'object' && !Array.isArray(v)) {
+        const skip = new Set(['products', 'parties', 'invoices', 'purchases', 'ledgerentries', 'diary', 'auditlogs', 'trash', 'settings', 'businesses']);
+        if (!skip.has(nk)) scan(v as Record<string, unknown>, depth + 1, path);
+      }
+    }
+  };
+
+  scan(root, 0, '');
+  if (extraRoot && extraRoot !== root) scan(extraRoot, 0, '');
+  return {records: results, matchedKeys: Array.from(matchedKeys)};
+}
+
+function buildJsonDiagnostics(
+  rawParsed: Record<string, unknown>,
+  roznamchaMatchedKeys: string[],
+  expenseMatchedKeys: string[],
+): JsonDiagnosticReport {
+  const arrays: {key: string; count: number; sampleKeys: string[]}[] = [];
+  const visited = new WeakSet<object>();
+
+  const inspect = (obj: Record<string, unknown>, depth: number, prefix: string) => {
+    if (!obj || typeof obj !== 'object' || visited.has(obj) || depth > 2) return;
+    visited.add(obj);
+    for (const [k, v] of Object.entries(obj)) {
+      const path = prefix ? `${prefix}.${k}` : k;
+      const decoded = tryParseJsonString(v);
+      if (Array.isArray(decoded)) {
+        const firstObj = decoded.find((x) => x && typeof x === 'object' && !Array.isArray(x)) as Record<string, unknown> | undefined;
+        arrays.push({
+          key: path,
+          count: decoded.length,
+          sampleKeys: firstObj ? Object.keys(firstObj).slice(0, 12) : [],
+        });
+      } else if (decoded && typeof decoded === 'object' && depth < 2) {
+        inspect(decoded as Record<string, unknown>, depth + 1, path);
+      }
+    }
+  };
+
+  inspect(rawParsed, 0, '');
+  return {
+    topLevelKeys: Object.keys(rawParsed).slice(0, 25),
+    arrays: arrays.slice(0, 20),
+    roznamchaMatchedKeys,
+    expenseMatchedKeys,
+  };
+}
+
+function extractNestedExpensesFromRoznamcha(
+  rozRawRecords: Record<string, unknown>[],
+  businessId: string,
+): Expense[] {
+  const out: Expense[] = [];
+  const nestedKeys = new Set([
+    'expenses', 'expenselist', 'expenseitems', 'expenseentries', 'dailyexpenses',
+    'kharcha', 'kharchay', 'akhrajaat', 'akhrajat', 'masham', 'items', 'entries',
+    'detailslist', 'expensesjson', 'kharchajson', 'akhrajatjson',
+  ]);
+  for (const r of rozRawRecords) {
+    const parentDate = extractRoznamchaDate(r);
+    for (const [k, v] of Object.entries(r)) {
+      if (!nestedKeys.has(normalizeKey(k))) continue;
+      const arr = asArray(v);
+      for (const item of arr) {
+        const amt = pickNum(item, ['amount', 'value', 'cost', 'amt', 'total', 'price', 'rupees', 'rs']) ?? 0;
+        if (amt <= 0) continue;
+        const normalized = normalizeExpense(
+          {
+            ...item,
+            date: item.date ?? item.entryDate ?? item.dateKey ?? item.dateMillis ?? parentDate,
+          },
+          businessId,
+        );
+        out.push(normalized);
+      }
+    }
+  }
+  return out;
+}
+
 function normalizeExpense(r: Record<string, unknown>, businessId: string): Expense {
   const now = new Date().toISOString();
-  const rawScope = pickStr(r, ['scope', 'kind', 'type', 'category'], 'shop').toLowerCase();
+  const title = pickStr(
+    r,
+    ['title', 'name', 'item', 'itemName', 'reason', 'particular', 'particulars', 'kharchaName', 'expenseName', 'description', 'desc', 'details', 'label', 'subject', 'memo', 'text', 'category'],
+    'Expense',
+  );
+  const note = pickStr(r, ['note', 'notes', 'remarks', 'remark', 'comment', 'details']);
+  const rawCat = pickStr(r, ['category', 'cat', 'group', 'tag', 'expenseCategory'], '').trim();
+  const rawScope = pickStr(r, ['scope', 'kind', 'type', 'expenseType'], 'shop').toLowerCase();
+
+  const smart = detectSmartExpenseCategory(`${title} ${note} ${rawCat}`);
+  const isGenericCat =
+    !rawCat ||
+    ['other', 'general', 'expense', 'expenses', 'daily', 'cashbook', 'roznamcha', 'kharcha', 'misc', 'uncategorized'].includes(
+      rawCat.toLowerCase(),
+    );
+  const category = isGenericCat ? smart.category : rawCat;
+
   const isExtra =
     rawScope.includes('extra') ||
     rawScope.includes('salary') ||
     rawScope.includes('personal') ||
-    rawScope.includes('home');
+    rawScope.includes('home') ||
+    smart.scopeHint === 'extra';
+
+  const dateRaw = pickField(r, ['date', 'dateStr', 'dateKey', 'entryDate', 'recordDate', 'dateMillis', 'timestamp', 'createdAt', '_mapKey']);
+  const parsedDate = dateRaw !== undefined ? tryNormalizeDate(dateRaw) ?? todayIso() : todayIso();
+
   return {
-    id: pickStr(r, ['id', '_id']) || makeId('exp'),
+    id: pickStr(r, ['id', '_id', 'expenseId']) || makeId('exp'),
     businessId,
-    category: pickStr(r, ['category', 'cat'], 'Other'),
+    category,
     scope: isExtra ? 'extra' : 'shop',
-    title: pickStr(r, ['title', 'name', 'description', 'details', 'category'], 'Expense'),
-    amount: pickNum(r, ['amount', 'value', 'cost', 'amt', 'total']) ?? 0,
-    date: normalizeDate(pickField(r, ['date', 'entryDate', 'createdAt'])),
+    title,
+    amount: Math.abs(pickNum(r, ['amount', 'value', 'cost', 'amt', 'total', 'price', 'rupees', 'rs']) ?? 0),
+    date: parsedDate,
     accountId: pickStr(r, ['accountId']) || undefined,
-    note: pickStr(r, ['note', 'notes', 'remarks']),
-    actor: pickStr(r, ['actor', 'createdBy'], 'Imported'),
+    note: note && note !== title ? note : '',
+    actor: pickStr(r, ['actor', 'user', 'username', 'createdBy', 'staffName'], 'Imported'),
     deviceName: pickStr(r, ['deviceName', 'device'], 'Backup Import'),
     createdAt: str(r.createdAt, now),
   };
 }
 
-function normalizeRoznamcha(r: Record<string, unknown>, businessId: string): RoznamchaDay {
-  const opening =
-    pickNum(r, ['openingBalance', 'starting', 'opening', 'startBalance', 'startCash', 'openingCash', 'prevBalance', 'subah', 'morningCash', 'gallaStart']) ?? 0;
-  const ending =
-    pickNum(r, ['endingBalance', 'ending', 'closing', 'endBalance', 'endCash', 'closingCash', 'closingBalance', 'raat', 'nightCash', 'gallaEnd']) ?? 0;
-  const pocketMorning =
-    pickNum(r, ['pocketMorning', 'morningPocket', 'jaibMorning', 'pocketStart', 'pocketIn']) ?? 0;
-  const pocketNight =
-    pickNum(r, ['pocketNight', 'nightPocket', 'jaibNight', 'pocketEnd', 'pocketOut', 'pocket']) ?? 0;
-  const cashToBank =
-    pickNum(r, ['cashToBank', 'bankDeposit', 'deposited', 'toBank', 'bank']) ?? 0;
-  const otherOutflow =
-    pickNum(r, ['otherOutflow', 'outflow', 'cashOut', 'supplierPaid', 'otherPaid', 'paidOut', 'payments', 'totalOutflow']) ?? 0;
-  const shopExpenses =
-    pickNum(r, ['shopExpenses', 'shopExpense', 'shopExp', 'expenses', 'dailyExpenses', 'kharcha']) ?? 0;
-  const extraExpenses =
-    pickNum(r, ['extraExpenses', 'extraExpense', 'extraExp', 'salaryExpenses', 'salary', 'salaries', 'personalExpense', 'homeExpense']) ?? 0;
+const ROZNAMCHA_DATE_KEYS = [
+  'date', 'dateStr', 'dateString', 'dateKey', 'dayKey', 'dateIso', 'isoDate',
+  'entryDate', 'recordDate', 'businessDate', 'cashDate', 'reportDate',
+  'dayDate', 'closingDate', 'rozDate', 'day', '_mapKey',
+  'dateMillis', 'timeMillis', 'epochMs', 'timestamp', 'time',
+  'createdAt', 'updatedAt', 'savedAt', 'id', '_id',
+];
 
-  const explicitSale = pickNum(r, ['calculatedSale', 'sale', 'totalSale', 'dailySale', 'netSale', 'sales']);
-  const totalOutflow = cashToBank + otherOutflow + shopExpenses + extraExpenses + pocketNight;
-  // Always honor the exact sale figure stored in the backup file when present!
-  const calculatedSale =
-    explicitSale !== null
-      ? explicitSale
-      : Math.round((ending - opening + totalOutflow - extraExpenses) * 100) / 100;
+function extractRoznamchaDate(r: Record<string, unknown>): string {
+  const map = new Map<string, unknown>();
+  for (const [k, v] of Object.entries(r)) {
+    map.set(normalizeKey(k), v);
+  }
+  for (const key of ROZNAMCHA_DATE_KEYS) {
+    const raw = map.get(normalizeKey(key));
+    if (hasValue(raw)) {
+      const parsed = tryNormalizeDate(raw);
+      if (parsed) return parsed;
+    }
+  }
+  return todayIso();
+}
 
-  const date = normalizeDate(pickField(r, ['date', 'day', 'entryDate', 'id', 'createdAt']));
-  const rawNote = pickStr(r, ['note', 'notes', 'remarks', 'details', 'description', 'summary']);
+function rozRichness(d: RoznamchaDay): number {
+  let score = 0;
+  if (d.openingBalance !== 0) score += 2;
+  if (d.endingBalance !== 0) score += 2;
+  if (d.calculatedSale !== 0) score += 3;
+  if (d.shopExpenses !== 0) score += 1;
+  if (d.extraExpenses !== 0) score += 1;
+  if (d.cashToBank !== 0) score += 1;
+  if (d.otherOutflow !== 0) score += 1;
+  if (d.pocketMorning !== 0) score += 1;
+  if (d.pocketNight !== 0) score += 1;
+  if (d.note) score += 1;
+  return score;
+}
+
+function normalizeRoznamcha(r: Record<string, unknown>, businessId: string): {day: RoznamchaDay; isTxStyle: boolean} {
+  const openingRaw = pickNum(r, [
+    'openingBalance', 'starting', 'startingBalance', 'startingCash', 'opening',
+    'startBalance', 'startCash', 'openingCash', 'openBalance', 'openCash',
+    'prevBalance', 'previousBalance', 'subah', 'morningCash', 'morningBalance',
+    'gallaStart', 'gallaMorning', 'initialCash', 'initialBalance', 'carryForward', 'bf', 'broughtForward',
+  ]);
+  const endingRaw = pickNum(r, [
+    'endingBalance', 'ending', 'closing', 'endBalance', 'endCash',
+    'closingCash', 'closingBalance', 'finalBalance', 'finalCash',
+    'raat', 'nightCash', 'nightBalance', 'gallaEnd', 'gallaNight',
+    'currentCash', 'cashInHand', 'handCash', 'drawerCash', 'cf', 'carriedForward',
+  ]);
+  const pocketMorningRaw = pickNum(r, [
+    'pocketMorning', 'morningPocket', 'jaibMorning', 'pocketStart', 'pocketIn', 'ownerPocketMorning', 'personalMorning',
+  ]);
+  const pocketNightRaw = pickNum(r, [
+    'pocketNight', 'nightPocket', 'jaibNight', 'pocketEnd', 'pocketOut', 'pocket',
+    'ownerPocket', 'ownerPocketNight', 'personalNight', 'homeCash', 'drawing', 'drawings', 'withdrawal', 'withdrawals', 'cashDrawn', 'cashWithdrawn',
+  ]);
+  const cashToBankRaw = pickNum(r, [
+    'cashToBank', 'bankDeposit', 'deposited', 'toBank', 'bank',
+    'depositToBank', 'bankTransfer', 'cashDeposited', 'bankAmount', 'onlineDeposit', 'depositedCash',
+  ]);
+  const otherOutflowRaw = pickNum(r, [
+    'otherOutflow', 'outflow', 'cashOut', 'supplierPaid', 'otherPaid', 'paidOut',
+    'payments', 'totalOutflow', 'totalCashOut', 'cashPaid', 'otherPayment', 'otherPayments',
+    'outgoing', 'outAmount', 'supplierPayment', 'vendorPaid', 'payout', 'payouts',
+  ]);
+  const shopExpensesRaw = pickNum(r, [
+    'shopExpenses', 'shopExpense', 'shopExp', 'expenses', 'expense',
+    'dailyExpenses', 'dailyExpense', 'kharcha', 'totalExpense', 'totalExpenses',
+    'regularExpenses', 'businessExpenses', 'shopKharcha', 'exp',
+  ]);
+  const extraExpensesRaw = pickNum(r, [
+    'extraExpenses', 'extraExpense', 'extraExp', 'salaryExpenses', 'salaryExpense',
+    'salary', 'salaries', 'personalExpense', 'personalExpenses', 'homeExpense', 'homeExpenses',
+    'otherExpense', 'otherExpenses', 'staffSalary', 'tankhwah', 'extraKharcha',
+  ]);
+  const explicitSale = pickNum(r, [
+    'calculatedSale', 'calcSale', 'sale', 'totalSale', 'totalSales', 'dailySale',
+    'dailySales', 'netSale', 'netSales', 'sales', 'cashSale', 'cashSales',
+    'todaySale', 'daySale', 'grossSale', 'grossSales', 'revenue', 'turnover', 'totalIncome', 'income',
+  ]);
+
+  const txCashIn = pickNum(r, ['cashIn', 'inflow', 'inAmount', 'received', 'jama', 'credit', 'receipt']);
+  const txAmount = pickNum(r, ['amount', 'value', 'amt']);
+  const txType = pickStr(r, ['type', 'txType', 'entryType', 'kind', 'direction', 'mode']).toLowerCase();
+
+  const hasSummaryFields =
+    openingRaw !== null ||
+    endingRaw !== null ||
+    explicitSale !== null ||
+    pocketMorningRaw !== null ||
+    pocketNightRaw !== null ||
+    cashToBankRaw !== null ||
+    shopExpensesRaw !== null ||
+    extraExpensesRaw !== null;
+
+  const isTxStyle = !hasSummaryFields && (txCashIn !== null || txAmount !== null || otherOutflowRaw !== null);
+
+  let opening = openingRaw ?? 0;
+  let ending = endingRaw ?? 0;
+  let pocketMorning = pocketMorningRaw ?? 0;
+  let pocketNight = pocketNightRaw ?? 0;
+  let cashToBank = cashToBankRaw ?? 0;
+  let otherOutflow = otherOutflowRaw ?? 0;
+  let shopExpenses = shopExpensesRaw ?? 0;
+  let extraExpenses = extraExpensesRaw ?? 0;
+
+  let calculatedSale = 0;
+  if (isTxStyle) {
+    const isOut =
+      txType.includes('out') ||
+      txType.includes('exp') ||
+      txType.includes('pay') ||
+      txType.includes('dr') ||
+      txType.includes('debit') ||
+      txType.includes('kharch');
+    if (txCashIn !== null) calculatedSale += Math.abs(txCashIn);
+    if (otherOutflowRaw !== null) otherOutflow = Math.abs(otherOutflowRaw);
+    if (txAmount !== null && txCashIn === null && otherOutflowRaw === null) {
+      if (isOut || txAmount < 0) otherOutflow += Math.abs(txAmount);
+      else calculatedSale += Math.abs(txAmount);
+    }
+    ending = Math.round((opening + calculatedSale - otherOutflow - shopExpenses - extraExpenses - cashToBank - pocketNight) * 100) / 100;
+  } else {
+    const totalOutflow = cashToBank + otherOutflow + shopExpenses + extraExpenses + pocketNight;
+    // Always honor the exact sale figure stored in the backup file when present!
+    calculatedSale =
+      explicitSale !== null
+        ? explicitSale
+        : Math.round((ending - opening + totalOutflow - extraExpenses) * 100) / 100;
+  }
+
+  const date = extractRoznamchaDate(r);
+  const rawNote = pickStr(r, ['note', 'notes', 'remarks', 'remark', 'details', 'detail', 'description', 'desc', 'summary', 'comment', 'comments', 'memo', 'text', 'narration', 'title']);
 
   // Keep any extra unmapped cash/total numbers visible in the note so nothing from the file disappears
   const extraNotes: string[] = [];
@@ -508,22 +973,134 @@ function normalizeRoznamcha(r: Record<string, unknown>, businessId: string): Roz
   if (rawPurchase !== null && rawPurchase !== 0) extraNotes.push(`Purchase: ${rawPurchase}`);
   const combinedNote = [rawNote, ...extraNotes].filter(Boolean).join(' · ');
 
+  const rawUpdated = pickField(r, ['updatedAt', 'modifiedAt', 'savedAt', 'createdAt', 'timestamp']);
+  const updatedAt = rawUpdated ? str(rawUpdated, new Date().toISOString()) : new Date().toISOString();
+
   return {
-    id: date,
-    businessId,
-    date,
-    openingBalance: opening,
-    endingBalance: ending,
-    pocketMorning,
-    pocketNight,
-    cashToBank,
-    otherOutflow,
-    shopExpenses,
-    extraExpenses,
-    note: combinedNote,
-    calculatedSale,
-    updatedAt: str(r.updatedAt, new Date().toISOString()),
+    isTxStyle,
+    day: {
+      id: date,
+      businessId,
+      date,
+      openingBalance: Number.isFinite(opening) ? opening : 0,
+      endingBalance: Number.isFinite(ending) ? ending : 0,
+      pocketMorning: Number.isFinite(pocketMorning) ? pocketMorning : 0,
+      pocketNight: Number.isFinite(pocketNight) ? pocketNight : 0,
+      cashToBank: Number.isFinite(cashToBank) ? cashToBank : 0,
+      otherOutflow: Number.isFinite(otherOutflow) ? otherOutflow : 0,
+      shopExpenses: Number.isFinite(shopExpenses) ? shopExpenses : 0,
+      extraExpenses: Number.isFinite(extraExpenses) ? extraExpenses : 0,
+      note: combinedNote,
+      calculatedSale: Number.isFinite(calculatedSale) ? calculatedSale : 0,
+      actor: pickStr(r, ['actor', 'user', 'username', 'userName', 'createdBy', 'savedBy', 'staffName']) || undefined,
+      deviceName: pickStr(r, ['deviceName', 'device']) || undefined,
+      updatedAt,
+    },
   };
+}
+
+function buildRoznamchaList(
+  rawRecords: Record<string, unknown>[],
+  businessId: string,
+): {days: RoznamchaDay[]; aggregatedTxCount: number} {
+  const rozMap = new Map<string, RoznamchaDay>();
+  const txAggDates = new Set<string>();
+  let aggregatedTxCount = 0;
+
+  for (const r of rawRecords) {
+    const {day, isTxStyle} = normalizeRoznamcha(r, businessId);
+    const existing = rozMap.get(day.date);
+
+    if (!existing) {
+      rozMap.set(day.date, day);
+      if (isTxStyle) {
+        txAggDates.add(day.date);
+        aggregatedTxCount += 1;
+      }
+      continue;
+    }
+
+    if (isTxStyle && txAggDates.has(day.date)) {
+      // Aggregate multiple transaction-style cashbook entries on the same day
+      const mergedNote = [existing.note, day.note].filter(Boolean).join(' | ');
+      const nextSale = Math.round((existing.calculatedSale + day.calculatedSale) * 100) / 100;
+      const nextOut = Math.round((existing.otherOutflow + day.otherOutflow) * 100) / 100;
+      const nextShopExp = Math.round((existing.shopExpenses + day.shopExpenses) * 100) / 100;
+      const nextExtraExp = Math.round((existing.extraExpenses + day.extraExpenses) * 100) / 100;
+      const nextBank = Math.round((existing.cashToBank + day.cashToBank) * 100) / 100;
+      rozMap.set(day.date, {
+        ...existing,
+        calculatedSale: nextSale,
+        otherOutflow: nextOut,
+        shopExpenses: nextShopExp,
+        extraExpenses: nextExtraExp,
+        cashToBank: nextBank,
+        endingBalance: Math.round((existing.openingBalance + nextSale - nextOut - nextShopExp - nextExtraExp - nextBank - existing.pocketNight) * 100) / 100,
+        note: mergedNote,
+        updatedAt: day.updatedAt > existing.updatedAt ? day.updatedAt : existing.updatedAt,
+      });
+      aggregatedTxCount += 1;
+      continue;
+    }
+
+    // For daily summary duplicates on the same date, prefer the richer record (or newer when equally rich)
+    const existingScore = rozRichness(existing);
+    const incomingScore = rozRichness(day);
+    if (incomingScore > existingScore || (incomingScore === existingScore && day.updatedAt >= existing.updatedAt)) {
+      rozMap.set(day.date, {
+        ...day,
+        note: day.note || existing.note,
+      });
+      if (!isTxStyle) txAggDates.delete(day.date);
+    }
+  }
+
+  const days = Array.from(rozMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+  return {days, aggregatedTxCount};
+}
+
+function normalizeFullBundle(
+  rawBundle: Record<string, unknown>,
+  bizId: string,
+  extraRoot?: Record<string, unknown>,
+  warnings?: string[],
+): BusinessDataBundle {
+  const base = createEmptyBundle(bizId);
+  const next: BusinessDataBundle = {
+    ...base,
+    ...(rawBundle as Partial<BusinessDataBundle>),
+  };
+
+  // Ensure every array key exists and is an array
+  const arrayKeys: (keyof BusinessDataBundle)[] = [
+    'products', 'stockMovements', 'invoices', 'purchases', 'restockOrders',
+    'parties', 'ledgerEntries', 'accounts', 'cashTransactions', 'expenses',
+    'roznamcha', 'diary', 'staff', 'auditLogs', 'trash', 'devices',
+    'conflicts', 'escrow', 'categories',
+  ];
+  for (const k of arrayKeys) {
+    if (!Array.isArray(next[k])) {
+      (next as unknown as Record<string, unknown>)[k] = [];
+    }
+  }
+
+  // Always scan & normalize Roznamcha / Cashbook (including alternate Kotlin field names)
+  const {records: rozRecords, matchedKeys} = collectRoznamchaRecords(rawBundle, extraRoot);
+  if (rozRecords.length > 0) {
+    const {days, aggregatedTxCount} = buildRoznamchaList(rozRecords, bizId);
+    next.roznamcha = days;
+    if (warnings && matchedKeys.some((k) => normalizeKey(k) !== 'roznamcha')) {
+      warnings.push(`Recovered ${days.length} cashbook/roznamcha day(s) from: ${matchedKeys.join(', ')}.`);
+    }
+    if (warnings && aggregatedTxCount > 0) {
+      warnings.push(`Aggregated ${aggregatedTxCount} transaction-style cashbook entries by date.`);
+    }
+  } else if (next.roznamcha.length > 0) {
+    const {days} = buildRoznamchaList(next.roznamcha as unknown as Record<string, unknown>[], bizId);
+    next.roznamcha = days;
+  }
+
+  return next;
 }
 
 function normalizeDiary(r: Record<string, unknown>, businessId: string): DiaryNote {
@@ -559,63 +1136,160 @@ export function parseAnyBackupJson(
   activeBusiness: BusinessProfile,
 ): ParsedBackupResult {
   const cleaned = rawText.replace(/^\uFEFF/, '').trim();
-  const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+  const rawParsed = JSON.parse(cleaned) as unknown;
   const warnings: string[] = [];
 
-  if (!parsed || typeof parsed !== 'object') {
-    throw new Error('JSON file must contain an object.');
+  if (!rawParsed || typeof rawParsed !== 'object') {
+    throw new Error('JSON file must contain an object or array.');
   }
 
-  // Case 1: Native IPKbizpro full backup (supports businesses as array or map)
+  // Case 0: Top-level JSON array (e.g., exported cashbook/roznamcha table alone)
+  if (Array.isArray(rawParsed)) {
+    const arr = rawParsed.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) as Record<string, unknown>[];
+    if (arr.length > 0 && arr.some(looksLikeRoznamchaRecord)) {
+      const bizId = activeBusiness.id;
+      const bundle = createEmptyBundle(bizId);
+      const {days, aggregatedTxCount} = buildRoznamchaList(arr, bizId);
+      bundle.roznamcha = days;
+      if (aggregatedTxCount > 0) {
+        warnings.push(`Aggregated ${aggregatedTxCount} transaction-style cashbook entries by date.`);
+      }
+      return {
+        format: 'generic_json',
+        businesses: [activeBusiness],
+        bundles: {[bizId]: bundle},
+        counts: {roznamcha: days.length},
+        totalRecords: days.length,
+        warnings,
+      };
+    }
+    throw new Error('JSON array did not contain recognizable cashbook/roznamcha records.');
+  }
+
+  const parsed = rawParsed as Record<string, unknown>;
+
+  // Case 1: Native IPKbizpro full backup (supports businesses as array or map, AND normalizes Kotlin aliases)
   const rawBiz = parsed.businesses;
   const rawBundles = parsed.allBundles || parsed.bundles;
-  if (rawBiz && rawBundles && typeof rawBundles === 'object' && !Array.isArray(rawBundles)) {
-    const businesses = (Array.isArray(rawBiz) ? rawBiz : Object.values(rawBiz as Record<string, unknown>))
-      .filter((b): b is BusinessProfile => Boolean(b && typeof b === 'object' && (b as BusinessProfile).id && (b as BusinessProfile).name));
-    const bundles = rawBundles as Record<string, BusinessDataBundle>;
-    const counts: Record<string, number> = {};
-    let total = 0;
-    for (const bundle of Object.values(bundles)) {
-      if (!bundle || typeof bundle !== 'object') continue;
-      for (const [k, v] of Object.entries(bundle)) {
-        if (Array.isArray(v)) {
-          counts[k] = (counts[k] || 0) + v.length;
-          total += v.length;
+  if (rawBundles && typeof rawBundles === 'object' && !Array.isArray(rawBundles)) {
+    const rawBundleEntries = Object.entries(rawBundles as Record<string, unknown>);
+    if (rawBiz || rawBundleEntries.length > 0) {
+      let businesses = rawBiz
+        ? (Array.isArray(rawBiz) ? rawBiz : Object.values(rawBiz as Record<string, unknown>))
+            .filter((b): b is BusinessProfile => Boolean(b && typeof b === 'object' && (b as BusinessProfile).id && (b as BusinessProfile).name))
+        : [];
+      if (businesses.length === 0) {
+        businesses = [activeBusiness];
+      }
+      const bundles: Record<string, BusinessDataBundle> = {};
+      const counts: Record<string, number> = {};
+      let total = 0;
+
+      const matchedRozAll: string[] = [];
+      const matchedExpAll: string[] = [];
+
+      for (const [bId, bVal] of rawBundleEntries) {
+        if (!bVal || typeof bVal !== 'object' || Array.isArray(bVal)) continue;
+        const rawObj = bVal as Record<string, unknown>;
+        const {matchedKeys: rKeys, records: rRecs} = collectRoznamchaRecords(rawObj, rawBundleEntries.length === 1 ? parsed : undefined);
+        const {matchedKeys: eKeys, records: eRecs} = collectExpenseRecords(rawObj, rawBundleEntries.length === 1 ? parsed : undefined);
+        matchedRozAll.push(...rKeys);
+        matchedExpAll.push(...eKeys);
+
+        const normalized = normalizeFullBundle(
+          rawObj,
+          bId,
+          rawBundleEntries.length === 1 ? parsed : undefined,
+          warnings,
+        );
+        // Enrich/extract expenses from nested Roznamcha arrays & alternate expense keys
+        const nestedFromRoz = extractNestedExpensesFromRoznamcha(rRecs, bId);
+        const normalizedAltExp = eRecs.map((x) => normalizeExpense(x, bId));
+        if (nestedFromRoz.length > 0 || normalizedAltExp.length > 0) {
+          const expMap = new Map<string, Expense>();
+          for (const ex of normalized.expenses) {
+            expMap.set(ex.id, ex);
+          }
+          for (const ex of normalizedAltExp) {
+            expMap.set(ex.id, ex);
+          }
+          for (const ex of nestedFromRoz) {
+            expMap.set(ex.id, ex);
+          }
+          normalized.expenses = Array.from(expMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+        }
+
+        bundles[bId] = normalized;
+        for (const [k, v] of Object.entries(normalized)) {
+          if (Array.isArray(v)) {
+            counts[k] = (counts[k] || 0) + v.length;
+            total += v.length;
+          }
         }
       }
+      return {
+        format: 'ipkbizpro_full',
+        businesses,
+        bundles,
+        counts,
+        totalRecords: total,
+        warnings,
+        diagnostics: buildJsonDiagnostics(parsed, Array.from(new Set(matchedRozAll)), Array.from(new Set(matchedExpAll))),
+      };
     }
-    return {format: 'ipkbizpro_full', businesses, bundles, counts, totalRecords: total, warnings};
   }
 
   // Case 2: LAN Sync Packet
   if (parsed.business && parsed.bundle && typeof parsed.bundle === 'object') {
     const biz = parsed.business as BusinessProfile;
-    const bundle = parsed.bundle as BusinessDataBundle;
+    const normalized = normalizeFullBundle(
+      parsed.bundle as Record<string, unknown>,
+      biz.id || activeBusiness.id,
+      parsed,
+      warnings,
+    );
     const counts: Record<string, number> = {};
     let total = 0;
-    for (const [k, v] of Object.entries(bundle)) {
+    for (const [k, v] of Object.entries(normalized)) {
       if (Array.isArray(v)) {
         counts[k] = v.length;
         total += v.length;
       }
     }
-    return {format: 'lan_packet', businesses: [biz], bundles: {[biz.id]: bundle}, counts, totalRecords: total, warnings};
+    return {format: 'lan_packet', businesses: [biz], bundles: {[biz.id || activeBusiness.id]: normalized}, counts, totalRecords: total, warnings};
   }
 
   // Case 3: Unwrap nested container if present ({ data: {...} }, { backup: {...} }, etc.)
   let root: Record<string, unknown> = parsed;
-  for (const wrapperKey of ['data', 'backup', 'state', 'store', 'db', 'payload', 'export', 'snapshot', 'collections', 'tables']) {
-    const candidate = tryParseJsonString(parsed[wrapperKey]);
+  const wrapperSet = new Set(
+    ['data', 'backup', 'state', 'store', 'db', 'database', 'payload', 'export', 'snapshot', 'collections', 'tables', 'appdata', 'room'].map(normalizeKey),
+  );
+  for (const [k, v] of Object.entries(parsed)) {
+    if (!wrapperSet.has(normalizeKey(k))) continue;
+    const candidate = tryParseJsonString(v);
     if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
       root = candidate as Record<string, unknown>;
-      warnings.push(`Extracted records from "${wrapperKey}" wrapper.`);
+      warnings.push(`Extracted records from "${k}" wrapper.`);
       break;
     }
   }
 
   // If the wrapped object is actually a full backup
   if ((root.businesses || root.business) && (root.allBundles || root.bundles || root.bundle)) {
-    return parseAnyBackupJson(JSON.stringify(root), activeBusiness);
+    const inner = parseAnyBackupJson(JSON.stringify(root), activeBusiness);
+    // Rescue any sibling roznamcha/cashbook placed outside the wrapper
+    const {records: siblingRoz} = collectRoznamchaRecords(parsed);
+    if (siblingRoz.length > 0) {
+      const targetId = inner.businesses[0]?.id || activeBusiness.id;
+      const targetBundle = inner.bundles[targetId];
+      if (targetBundle && targetBundle.roznamcha.length === 0) {
+        const {days} = buildRoznamchaList(siblingRoz, targetId);
+        targetBundle.roznamcha = days;
+        inner.counts.roznamcha = days.length;
+        inner.totalRecords += days.length;
+      }
+    }
+    return inner;
   }
 
   const bizId = activeBusiness.id;
@@ -799,27 +1473,32 @@ export function parseAnyBackupJson(
     } as Purchase;
   });
 
-  // Expenses
-  const expensesRaw = collectMatchingArrays(root, ['expenses', 'expenseList', 'kharcha', 'dailyExpenses', 'expenseEntries']);
-  bundle.expenses = expensesRaw.map((r) => normalizeExpense(r, bizId));
-
-  // Roznamcha (merge duplicate dates cleanly if present, newest-first)
-  const rozRaw = collectMatchingArrays(root, [
-    'roznamcha',
-    'roznamchaEntries',
-    'dailyRoznamcha',
-    'cashbook',
-    'dailyBook',
-    'dailyCash',
-    'cashbookEntries',
-    'dailyReports',
-  ]);
-  const rozMap = new Map<string, RoznamchaDay>();
-  for (const r of rozRaw) {
-    const normalized = normalizeRoznamcha(r, bizId);
-    rozMap.set(normalized.date, normalized);
+  // Roznamcha / Cashbook (deep search across root + outer parsed wrapper, all Kotlin/SQLite/Roman Urdu aliases)
+  const {records: rozRaw, matchedKeys: rozMatchedKeys} = collectRoznamchaRecords(root, parsed);
+  const {days: rozDays, aggregatedTxCount} = buildRoznamchaList(rozRaw, bizId);
+  bundle.roznamcha = rozDays;
+  if (rozDays.length > 0 && rozMatchedKeys.some((k) => normalizeKey(k) !== 'roznamcha')) {
+    warnings.push(`Mapped ${rozDays.length} Cashbook / Roznamcha day(s) from "${rozMatchedKeys.join(', ')}".`);
   }
-  bundle.roznamcha = Array.from(rozMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+  if (aggregatedTxCount > 0) {
+    warnings.push(`Aggregated ${aggregatedTxCount} transaction-style cashbook entries by date.`);
+  }
+
+  // Expenses (deep scan across root + outer parsed wrapper + nested inside Roznamcha days + Smart Categorization)
+  const {records: expensesRaw, matchedKeys: expenseMatchedKeys} = collectExpenseRecords(root, parsed);
+  const nestedRozExpenses = extractNestedExpensesFromRoznamcha(rozRaw, bizId);
+  const expMap = new Map<string, Expense>();
+  for (const r of expensesRaw) {
+    const ex = normalizeExpense(r, bizId);
+    expMap.set(ex.id, ex);
+  }
+  for (const ex of nestedRozExpenses) {
+    expMap.set(ex.id, ex);
+  }
+  bundle.expenses = Array.from(expMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+  if (nestedRozExpenses.length > 0) {
+    warnings.push(`Extracted ${nestedRozExpenses.length} daily expense item(s) embedded inside Cashbook / Roznamcha.`);
+  }
 
   // Diary & Reminders
   const diaryRaw = collectMatchingArrays(root, [
@@ -920,6 +1599,7 @@ export function parseAnyBackupJson(
     counts,
     totalRecords,
     warnings,
+    diagnostics: buildJsonDiagnostics(parsed, rozMatchedKeys, expenseMatchedKeys),
   };
 }
 

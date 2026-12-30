@@ -104,6 +104,7 @@ export const SettingsView: React.FC = () => {
   const [importPasteOpen, setImportPasteOpen] = useState(false);
   const [importPreview, setImportPreview] = useState<ParsedBackupResult | null>(null);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [importIntoCurrent, setImportIntoCurrent] = useState(true);
   const [importError, setImportError] = useState<string | null>(null);
   const [importFileName, setImportFileName] = useState('');
   const [offlineLabel, setOfflineLabel] = useState('');
@@ -157,7 +158,7 @@ export const SettingsView: React.FC = () => {
   const handleConfirmImport = () => {
     if (!importRawText.trim()) return;
     try {
-      importBackupJson(importRawText, importMode);
+      importBackupJson(importRawText, importMode, importMode === 'merge' ? importIntoCurrent : false);
       setImportRawText('');
       setImportPreview(null);
       setImportFileName('');
@@ -693,8 +694,18 @@ export const SettingsView: React.FC = () => {
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
                   {Object.entries(importPreview.counts).filter(([, n]) => n > 0).map(([k, n]) => (
-                    <div key={k} className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1.5 flex items-center justify-between">
-                      <span className="capitalize text-slate-600 dark:text-slate-400">{k}</span>
+                    <div key={k} className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                      <span className="capitalize text-slate-600 dark:text-slate-400">
+                        {k === 'roznamcha'
+                          ? settings.language === 'ur'
+                            ? 'روزنامچہ / کیش بک'
+                            : 'Cashbook / Roznamcha'
+                          : k === 'expenses'
+                            ? settings.language === 'ur'
+                              ? 'اخراجات / خرچہ'
+                              : 'Expenses / Kharcha'
+                            : k}
+                      </span>
                       <span className="font-mono font-semibold tabular-nums">{n}</span>
                     </div>
                   ))}
@@ -702,16 +713,76 @@ export const SettingsView: React.FC = () => {
                 {importPreview.warnings.length > 0 && (
                   <p className="text-[11px] text-amber-700 dark:text-amber-400">{importPreview.warnings.join(' ')}</p>
                 )}
+                {importPreview.diagnostics && (
+                  <details
+                    open={(importPreview.counts.roznamcha || 0) === 0 || (importPreview.counts.expenses || 0) === 0}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/70 p-2.5 text-[11px]"
+                  >
+                    <summary className="cursor-pointer font-medium text-slate-700 dark:text-slate-300 flex items-center justify-between gap-2">
+                      <span>
+                        {settings.language === 'ur'
+                          ? 'فائل میں ملنے والی JSON Keys (چیک کریں)'
+                          : 'JSON Keys Found (Diagnostic)'}
+                      </span>
+                    </summary>
+                    <div className="mt-2 space-y-1.5 text-slate-600 dark:text-slate-400">
+                      <p>
+                        <strong className="text-slate-800 dark:text-slate-200">Top-level:</strong>{' '}
+                        <code className="font-mono">{importPreview.diagnostics.topLevelKeys.join(', ') || '(none)'}</code>
+                      </p>
+                      {importPreview.diagnostics.arrays.length > 0 && (
+                        <div className="max-h-36 overflow-y-auto space-y-1 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-2 font-mono text-[10px]">
+                          {importPreview.diagnostics.arrays.map((a) => (
+                            <div key={a.key}>
+                              <span className="text-teal-700 dark:text-teal-400 font-semibold">{a.key}</span> [{a.count}]
+                              {a.sampleKeys.length > 0 ? `: { ${a.sampleKeys.join(', ')} }` : ''}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const txt = JSON.stringify(importPreview.diagnostics, null, 2);
+                          try {
+                            void navigator.clipboard?.writeText(txt);
+                            notify(settings.language === 'ur' ? 'JSON keys کاپی ہو گئیں' : 'JSON structure copied', 'success');
+                          } catch {
+                            notify(txt.slice(0, 120), 'info');
+                          }
+                        }}
+                        className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        {settings.language === 'ur' ? 'Keys کاپی کریں' : 'Copy JSON Keys'}
+                      </button>
+                    </div>
+                  </details>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <div className="flex items-center gap-4 text-xs">
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
                     <label className="flex items-center gap-1.5 cursor-pointer">
                       <input type="radio" name="importMode" checked={importMode === 'merge'} onChange={() => setImportMode('merge')} className="accent-teal-700" />
-                      <span>Merge (keep existing data)</span>
+                      <span>{settings.language === 'ur' ? 'ملا کر امپورٹ (موجودہ ڈیٹا محفوظ)' : 'Merge (keep existing data)'}</span>
                     </label>
                     <label className="flex items-center gap-1.5 cursor-pointer">
                       <input type="radio" name="importMode" checked={importMode === 'replace'} onChange={() => setImportMode('replace')} className="accent-rose-600" />
-                      <span>Replace all data</span>
+                      <span>{settings.language === 'ur' ? 'پورا ڈیٹا تبدیل کریں' : 'Replace all data'}</span>
                     </label>
+                    {importMode === 'merge' && (
+                      <label className="flex items-center gap-1.5 cursor-pointer text-teal-800 dark:text-teal-300">
+                        <input
+                          type="checkbox"
+                          checked={importIntoCurrent}
+                          onChange={(e) => setImportIntoCurrent(e.target.checked)}
+                          className="accent-teal-700"
+                        />
+                        <span>
+                          {settings.language === 'ur'
+                            ? `موجودہ کاروبار (${activeBusiness.name}) میں ڈالیں`
+                            : `Merge into active shop (${activeBusiness.name})`}
+                        </span>
+                      </label>
+                    )}
                   </div>
                   <div className="flex gap-2">
                     <button
@@ -719,14 +790,16 @@ export const SettingsView: React.FC = () => {
                       onClick={() => {setImportPreview(null); setImportRawText(''); setImportFileName('');}}
                       className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs"
                     >
-                      Cancel
+                      {settings.language === 'ur' ? 'منسوخ' : 'Cancel'}
                     </button>
                     <button
                       type="button"
                       onClick={handleConfirmImport}
                       className="rounded-lg bg-teal-700 hover:bg-teal-800 px-4 py-1.5 text-xs font-semibold text-white"
                     >
-                      Import {importPreview.totalRecords} Records
+                      {settings.language === 'ur'
+                        ? `${importPreview.totalRecords} ریکارڈ امپورٹ کریں`
+                        : `Import ${importPreview.totalRecords} Records`}
                     </button>
                   </div>
                 </div>
