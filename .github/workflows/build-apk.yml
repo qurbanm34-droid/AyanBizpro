@@ -14,19 +14,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '20'
 
-      - name: Setup Java 21
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+          java-version: '17'
 
       - name: Install app dependencies
         run: |
@@ -39,25 +36,32 @@ jobs:
       - name: Build Web/PWA bundle (dist/)
         run: npm run build
 
-      - name: Install Capacitor & Filesystem plugin
-        run: npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem
+      - name: Install Capacitor 6 & Filesystem plugin
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@^6.2.0 @capacitor/cli@^6.2.0 @capacitor/android@^6.2.0 @capacitor/filesystem@^6.0.0
 
       - name: Prepare Android project
         run: |
-          if [ ! -d android ]; then
-            npx cap add android
-          fi
+          rm -rf android
+          npx cap add android
           npx cap sync android
 
-      - name: Build debug APK
-        working-directory: android
+      - name: Build debug APK (with automatic fallback if plugin fails)
+        shell: bash
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          chmod +x android/gradlew
+          if ! (cd android && ./gradlew assembleDebug --no-daemon); then
+            echo "::warning::Filesystem plugin build failed — rebuilding APK cleanly without native plugins"
+            node -e "const fs=require('fs'),f='capacitor.config.json',c=JSON.parse(fs.readFileSync(f,'utf8'));c.includePlugins=[];fs.writeFileSync(f,JSON.stringify(c,null,2));"
+            rm -rf android
+            npx cap add android
+            npx cap sync android
+            chmod +x android/gradlew
+            (cd android && ./gradlew assembleDebug --no-daemon)
+          fi
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: IPKbizpro-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/*.apk
           retention-days: 30

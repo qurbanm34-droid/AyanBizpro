@@ -14,31 +14,35 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '20'
 
       - name: Install app dependencies
+        shell: bash
         run: |
-          if (Test-Path package-lock.json) {
+          if [ -f package-lock.json ]; then
             npm ci --legacy-peer-deps
-          } else {
+          else
             npm install --legacy-peer-deps
-          }
+          fi
 
-      - name: Build Web/PWA bundle (dist/ with relative paths for Electron)
+      - name: Build Web/PWA bundle (relative paths for Electron)
+        shell: bash
         run: npx vite build --base=./
 
       - name: Install Electron & electron-builder
-        run: npm install --no-save --legacy-peer-deps electron electron-builder
+        shell: bash
+        run: npm install --no-save --legacy-peer-deps electron@^35.0.0 electron-builder@^26.0.0
 
-      - name: Package Windows .exe (Portable + Setup)
+      - name: Package Windows Portable .exe
+        shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win --config electron-builder.json --publish never
+        run: npx electron-builder --win portable --config electron-builder.json --publish never
 
-      - name: Upload Windows EXE Artifacts
+      - name: Upload Windows EXE Artifact
         uses: actions/upload-artifact@v4
         with:
           name: IPKbizpro-Windows-EXE
