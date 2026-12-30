@@ -1,0 +1,180 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwnerOfBusiness(businessId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/businesses/$(businessId))
+        && get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'language', 'theme', 'uiScale', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'language', 'theme', 'uiScale', 'activeBusinessId', 'pinHash', 'createdAt', 'updatedAt', 'serverUpdatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.email is string && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.language in ['en', 'ur']
+        && data.theme in ['light', 'dark']
+        && data.uiScale in ['compact', 'normal', 'large', 'xlarge']
+        && (!('activeBusinessId' in data) || (data.activeBusinessId is string && data.activeBusinessId.size() <= 128))
+        && (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128))
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidBusiness(data, businessId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'ownerName', 'currencySymbol', 'costingMethod', 'archived', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'ownerName', 'phone', 'address', 'businessType', 'invoiceFooter', 'currencySymbol', 'taxEnabled', 'taxRate', 'openingDate', 'allowNegativeStock', 'costingMethod', 'archived', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == businessId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('businessType' in data) || (data.businessType is string && data.businessType.size() <= 80))
+        && (!('invoiceFooter' in data) || (data.invoiceFooter is string && data.invoiceFooter.size() <= 300))
+        && data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 12
+        && (!('taxEnabled' in data) || data.taxEnabled is bool)
+        && (!('taxRate' in data) || (data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100))
+        && (!('openingDate' in data) || (data.openingDate is string && data.openingDate.size() <= 20))
+        && (!('allowNegativeStock' in data) || data.allowNegativeStock is bool)
+        && data.costingMethod in ['weighted_average', 'fifo']
+        && data.archived is bool
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidBusinessRecord(data, businessId, recordId) {
+      return data.keys().hasAll(['id', 'ownerId', 'businessId', 'recordType', 'payload', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'businessId', 'recordType', 'payload', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == recordId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.businessId is string && data.businessId == businessId && isValidId(data.businessId)
+        && data.recordType is string && data.recordType.size() >= 1 && data.recordType.size() <= 60
+        && data.payload is map
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidBackupSlot(data, businessId, backupId) {
+      return data.keys().hasAll(['id', 'ownerId', 'businessId', 'kind', 'deviceName', 'recordCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'businessId', 'kind', 'deviceName', 'recordCount', 'snapshotJson', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == backupId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.businessId is string && data.businessId == businessId && isValidId(data.businessId)
+        && data.kind in ['rolling_auto', 'manual', 'escrow']
+        && data.deviceName is string && data.deviceName.size() <= 100
+        && data.recordCount is number && data.recordCount >= 0
+        && (!('snapshotJson' in data) || (data.snapshotJson is string && data.snapshotJson.size() <= 800000))
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    // Health check document (read-only)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Strictly isolated private user profiles
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId);
+      allow update: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'language', 'theme', 'uiScale', 'activeBusinessId', 'pinHash', 'updatedAt', 'serverUpdatedAt']);
+      allow delete: if false;
+    }
+
+    // Multi-business profiles scoped strictly to verified owner
+    match /businesses/{businessId} {
+      allow get: if isSignedIn() && isValidId(businessId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(businessId) && isValidBusiness(incoming(), businessId);
+      allow update: if isVerified() && isValidId(businessId)
+        && existing().ownerId == request.auth.uid
+        && isValidBusiness(incoming(), businessId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'ownerName', 'phone', 'address', 'businessType', 'invoiceFooter', 'currencySymbol', 'taxEnabled', 'taxRate', 'openingDate', 'allowNegativeStock', 'costingMethod', 'archived', 'updatedAt']);
+      allow delete: if false;
+
+      // Synced ERP records (Master Gate verifies parent business ownership)
+      match /records/{recordId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(recordId) && existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(businessId) && isValidId(recordId)
+          && isValidBusinessRecord(incoming(), businessId, recordId)
+          && isOwnerOfBusiness(businessId);
+        allow update: if isVerified() && isValidId(businessId) && isValidId(recordId)
+          && existing().ownerId == request.auth.uid
+          && isValidBusinessRecord(incoming(), businessId, recordId)
+          && isOwnerOfBusiness(businessId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().businessId == existing().businessId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['recordType', 'payload', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(businessId) && isValidId(recordId)
+          && existing().ownerId == request.auth.uid
+          && isOwnerOfBusiness(businessId);
+      }
+
+      // Append-only immutable stock movements & audit logs
+      match /immutableLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(logId) && existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(businessId) && isValidId(logId)
+          && isValidBusinessRecord(incoming(), businessId, logId)
+          && isOwnerOfBusiness(businessId);
+        allow update, delete: if false;
+      }
+
+      // Rolling 8-hour auto-backup slot (rolling_auto) & manual backups
+      match /backups/{backupId} {
+        allow get: if isSignedIn() && isValidId(businessId) && isValidId(backupId) && existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(businessId) && isValidId(backupId)
+          && isValidBackupSlot(incoming(), businessId, backupId)
+          && isOwnerOfBusiness(businessId);
+        allow update: if isVerified() && isValidId(businessId) && isValidId(backupId)
+          && existing().ownerId == request.auth.uid
+          && isValidBackupSlot(incoming(), businessId, backupId)
+          && isOwnerOfBusiness(businessId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().businessId == existing().businessId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'deviceName', 'recordCount', 'snapshotJson', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+  }
+}

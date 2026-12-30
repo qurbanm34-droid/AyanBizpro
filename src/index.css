@@ -1,0 +1,120 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --font-display: 'Plus Jakarta Sans', 'Noto Sans Arabic', system-ui, sans-serif;
+  --font-body: 'Manrope', 'Noto Sans Arabic', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  --ui-font-size: 14px;
+  --btn-scale: 1;
+}
+
+html[data-scale="compact"] {
+  --ui-font-size: 13px;
+  --btn-scale: 0.9;
+}
+
+html[data-scale="normal"] {
+  --ui-font-size: 14px;
+  --btn-scale: 1;
+}
+
+html[data-scale="large"] {
+  --ui-font-size: 16px;
+  --btn-scale: 1.12;
+}
+
+html[data-scale="xlarge"] {
+  --ui-font-size: 18px;
+  --btn-scale: 1.24;
+}
+
+html {
+  font-size: var(--ui-font-size);
+  font-family: var(--font-body);
+}
+
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono, .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.erp-btn {
+  min-height: calc(40px * var(--btn-scale));
+  padding-inline: calc(14px * var(--btn-scale));
+  padding-block: calc(8px * var(--btn-scale));
+}
+
+.erp-card-btn {
+  min-height: calc(96px * var(--btn-scale));
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Smooth focus visibility */
+:focus-visible {
+  outline: 2px solid #0F766E;
+  outline-offset: 2px;
+}
+
+/* Clean custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.45);
+}
+
+/* Print Styles for A4 Barcode Stickers, Receipts & Reports */
+@media print {
+  @page {
+    margin: 6mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+
+  .sticker-cell {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+.print-only {
+  display: none;
+}

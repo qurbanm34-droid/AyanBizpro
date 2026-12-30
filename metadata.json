@@ -1,0 +1,6 @@
+{
+  "name": "IPKbizpro - Israr Business",
+  "description": "Multi-business shop accounting and ERP Progressive Web App with offline-first support, real-time multi-device cloud sync, POS billing, stock & barcode printing, Khata ledger, Roznamcha, reports, Urdu/English support, and AI business assistant.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
