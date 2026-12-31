@@ -12,6 +12,9 @@ import {
   ScanBarcode,
   Barcode,
   Minus,
+  AlertTriangle,
+  FileDown,
+  Share2,
 } from 'lucide-react';
 import {useERP} from '../store/ERPContext';
 import {APP_BRAND} from '../config/branding';
@@ -20,10 +23,31 @@ import {BarcodeSvg} from '../components/BarcodeSvg';
 import {BarcodeModal} from '../components/BarcodeModal';
 import {PrintBrandHeader, PrintBrandFooter} from '../components/PrintBrandHeader';
 import {SortBar, sortItems, type SortOption} from '../components/SortBar';
-import type {Product} from '../types/erp';
+import type {Product, RestockOrder, RestockOrderItem} from '../types/erp';
 import {generateEan13, parsePriceEncodedEan13} from '../utils/ean13';
-import {exportToExcel, makeId, todayIso, triggerPrint} from '../utils/export';
+import {downloadHtmlPagesAsPdf, exportToExcel, makeId, todayIso, triggerPrint} from '../utils/export';
+import {buildRestockOrderPadPages} from '../utils/officialPad';
 import {formatMoney} from '../utils/mathEval';
+
+interface DraftRestockItem {
+  selected: boolean;
+  productId: string;
+  name: string;
+  sku: string;
+  currentQty: number;
+  orderQty: number;
+  unitCost: number;
+}
+
+interface ReceiveDraftItem {
+  productId: string;
+  name: string;
+  sku: string;
+  orderQty: number;
+  received: boolean;
+  receivedQty: number;
+  unitCost: number;
+}
 
 const DENSITY_GRID: Record<number, {cols: number; rows: number; perPage: number}> = {
   4: {cols: 4, rows: 10, perPage: 40},
@@ -38,6 +62,7 @@ export const StockView: React.FC = () => {
   const {
     data,
     activeBusiness,
+    activeStaff,
     businesses,
     upsertProduct,
     adjustProductStock,
@@ -48,9 +73,11 @@ export const StockView: React.FC = () => {
     softDelete,
     notify,
     settings,
+    permissions,
   } = useERP();
   const cur = activeBusiness.currencySymbol;
   const lang = settings.language;
+  const isUr = lang === 'ur';
 
   const [subTab, setSubTab] = useState<'all' | 'low' | 'pools' | 'damaged' | 'archived' | 'restock' | 'ledger'>('all');
   const [search, setSearch] = useState('');
@@ -94,6 +121,13 @@ export const StockView: React.FC = () => {
   const [showBorder, setShowBorder] = useState(true);
 
   const [restockSupplier, setRestockSupplier] = useState('');
+  const [restockNote, setRestockNote] = useState('');
+  const [draftItems, setDraftItems] = useState<DraftRestockItem[]>([]);
+  const [draftInitialized, setDraftInitialized] = useState(false);
+  const [extraProductId, setExtraProductId] = useState('');
+  const [poPdfBusy, setPoPdfBusy] = useState(false);
+  const [receiveOrder, setReceiveOrder] = useState<RestockOrder | null>(null);
+  const [receiveDraft, setReceiveDraft] = useState<ReceiveDraftItem[]>([]);
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -344,14 +378,115 @@ export const StockView: React.FC = () => {
   };
 
   const gridCfg = DENSITY_GRID[density] || DENSITY_GRID[8];
-  const lowItems = data.products.filter((p) => !p.archived && p.stockQty <= p.minStock);
+  const lowItems = useMemo(
+    () => data.products.filter((p) => !p.archived && p.stockQty <= p.minStock),
+    [data.products],
+  );
+  const supplierNames = useMemo(
+    () => data.parties.filter((p) => p.kind === 'supplier').map((p) => p.name),
+    [data.parties],
+  );
   const totalPages = Math.max(1, Math.ceil(stickersToPrint.length / gridCfg.perPage));
   const selectedStickerProductCount = stickerCandidateProducts.filter((p) => !excludedStickerIds[p.id]).length;
+
+  const loadLowItemsIntoDraft = () => {
+    setDraftItems(
+      lowItems.map((p) => ({
+        selected: true,
+        productId: p.id,
+        name: p.name,
+        sku: p.sku,
+        currentQty: p.stockQty,
+        orderQty: Math.max(10, p.minStock * 2 - p.stockQty),
+        unitCost: p.costPrice,
+      })),
+    );
+    setDraftInitialized(true);
+  };
+
+  const openRestockBuilder = () => {
+    if (!draftInitialized || draftItems.length === 0) {
+      loadLowItemsIntoDraft();
+    }
+    setSubTab('restock');
+  };
+
+  const selectedDraftItems = draftItems.filter((d) => d.selected && d.orderQty > 0);
+  const draftTotalEstimated = selectedDraftItems.reduce((s, d) => s + d.orderQty * d.unitCost, 0);
+
+  const buildOrderFromDraft = (): RestockOrder => ({
+    id: 'draft',
+    businessId: activeBusiness.id,
+    number: `PO-${todayIso().replace(/-/g, '')}-PREVIEW`,
+    supplierName: restockSupplier.trim() || (isUr ? 'عام سپلائر' : 'General Supplier'),
+    status: 'ordered',
+    note: restockNote.trim() || undefined,
+    items: selectedDraftItems.map<RestockOrderItem>((d) => ({
+      productId: d.productId,
+      name: d.name,
+      sku: d.sku,
+      currentQty: d.currentQty,
+      orderQty: d.orderQty,
+      unitCost: d.unitCost,
+    })),
+    totalEstimated: Math.round(draftTotalEstimated * 100) / 100,
+    createdAt: new Date().toISOString(),
+  });
+
+  const exportRestockOrderPdf = async (order: RestockOrder, share: boolean) => {
+    if (order.items.length === 0) {
+      notify(isUr ? 'کم از کم ایک آئٹم منتخب کریں' : 'Select at least one item', 'error');
+      return;
+    }
+    setPoPdfBusy(true);
+    try {
+      const pages = buildRestockOrderPadPages({
+        business: activeBusiness,
+        order,
+        currency: cur,
+        isUr,
+        signatureDataUrl: activeStaff?.signatureDataUrl,
+        signerName: activeStaff?.name,
+      });
+      await downloadHtmlPagesAsPdf(pages, `${activeBusiness.name}_${order.number}_${todayIso()}`, {
+        orientation: 'portrait',
+        share,
+        shareTitle: `${activeBusiness.name} - ${order.number}`,
+      });
+      if (!share) {
+        notify(isUr ? 'ریسٹاک PDF ڈاؤنلوڈ ہو گئی' : 'Restock order PDF downloaded', 'success');
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : (isUr ? 'PDF بنانے میں مسئلہ آیا' : 'Failed to generate PDF'), 'error');
+    } finally {
+      setPoPdfBusy(false);
+    }
+  };
+
+  const openReceiveModal = (order: RestockOrder) => {
+    setReceiveOrder(order);
+    setReceiveDraft(
+      order.items.map((it) => ({
+        productId: it.productId,
+        name: it.name,
+        sku: it.sku,
+        orderQty: it.orderQty,
+        received: it.received !== false,
+        receivedQty: typeof it.receivedQty === 'number' ? it.receivedQty : it.orderQty,
+        unitCost: it.unitCost,
+      })),
+    );
+  };
+
+  const receiveDraftTotal = receiveDraft.reduce(
+    (s, it) => s + (it.received ? Math.max(0, it.receivedQty) * Math.max(0, it.unitCost) : 0),
+    0,
+  );
 
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-2">
+      <div className="no-print sticky top-14 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-2 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
           {[
             ['all', lang === 'ur' ? 'تمام اسٹاک' : 'All Stock'],
@@ -415,6 +550,42 @@ export const StockView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Low Stock Notification Banner */}
+      {lowItems.length > 0 && subTab !== 'restock' && (
+        <div className="no-print rounded-xl border border-amber-300 dark:border-amber-800/70 bg-amber-50/90 dark:bg-amber-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                {isUr
+                  ? `کم اسٹاک الرٹ: ${lowItems.length} اشیاء ختم ہونے والی ہیں`
+                  : `Low Stock Alert: ${lowItems.length} ${lowItems.length === 1 ? 'item needs' : 'items need'} restocking`}
+              </p>
+              <p className="text-xs text-amber-800/90 dark:text-amber-300/90 truncate">
+                {lowItems.slice(0, 5).map((p) => `${p.name} (${p.stockQty})`).join(' · ')}
+                {lowItems.length > 5 ? ` +${lowItems.length - 5}` : ''}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSubTab('low')}
+              className="rounded-lg border border-amber-400 dark:border-amber-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-amber-900 dark:text-amber-200"
+            >
+              {isUr ? 'کم اسٹاک دیکھیں' : 'View Low'}
+            </button>
+            <button
+              type="button"
+              onClick={openRestockBuilder}
+              className="rounded-lg bg-amber-600 hover:bg-amber-700 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm"
+            >
+              {isUr ? 'ایڈجسٹ کریں اور آرڈر PDF بنائیں' : 'Adjust & Restock PO'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Filters */}
       {subTab !== 'restock' && subTab !== 'ledger' && (
@@ -498,70 +669,373 @@ export const StockView: React.FC = () => {
         </div>
       ) : subTab === 'restock' ? (
         <div className="space-y-4">
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
-            <h3 className="text-sm font-semibold">Restock Order Builder (Low Stock Items: {lowItems.length})</h3>
-            <div className="flex flex-wrap gap-2">
+          {/* Pre-PDF Restock Order Adjustment Builder */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {isUr
+                    ? `ریسٹاک آرڈر ایڈجسٹمنٹ بلڈر (${selectedDraftItems.length}/${draftItems.length} منتخب)`
+                    : `Restock Order Adjustment Builder (${selectedDraftItems.length}/${draftItems.length} selected)`}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {isUr
+                    ? 'PDF بنانے سے پہلے اشیاء منتخب کریں اور مقدار / ریٹ ایڈجسٹ کریں۔'
+                    : 'Check/uncheck items and adjust quantities & unit costs before creating or downloading the PO PDF.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={loadLowItemsIntoDraft}
+                  className="rounded-lg border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-3 py-1.5 text-xs font-medium text-amber-900 dark:text-amber-200"
+                >
+                  {isUr ? `کم اسٹاک لوڈ کریں (${lowItems.length})` : `Load Low Stock (${lowItems.length})`}
+                </button>
+                {draftItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allSelected = draftItems.every((d) => d.selected);
+                      setDraftItems((prev) => prev.map((d) => ({...d, selected: !allSelected})));
+                    }}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium"
+                  >
+                    {draftItems.every((d) => d.selected)
+                      ? (isUr ? 'سب غیر منتخب' : 'Deselect All')
+                      : (isUr ? 'سب منتخب' : 'Select All')}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Supplier & Note + Add Extra Product */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div>
+                <input
+                  type="text"
+                  list="restock-suppliers"
+                  value={restockSupplier}
+                  onChange={(e) => setRestockSupplier(e.target.value)}
+                  placeholder={isUr ? 'سپلائر کا نام' : 'Supplier Name'}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+                />
+                <datalist id="restock-suppliers">
+                  {supplierNames.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+              </div>
               <input
                 type="text"
-                value={restockSupplier}
-                onChange={(e) => setRestockSupplier(e.target.value)}
-                placeholder="Supplier Name"
-                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+                value={restockNote}
+                onChange={(e) => setRestockNote(e.target.value)}
+                placeholder={isUr ? 'آرڈر نوٹ (اختیاری)' : 'Order note (optional)'}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               />
-              <button
-                type="button"
-                disabled={lowItems.length === 0}
-                onClick={() => {
-                  const items = lowItems.map((p) => ({
-                    productId: p.id,
-                    name: p.name,
-                    sku: p.sku,
-                    currentQty: p.stockQty,
-                    orderQty: Math.max(10, p.minStock * 2 - p.stockQty),
-                    unitCost: p.costPrice,
-                  }));
-                  const totalEstimated = items.reduce((s, i) => s + i.orderQty * i.unitCost, 0);
-                  createRestockOrder({
-                    supplierName: restockSupplier.trim() || 'General Supplier',
-                    status: 'ordered',
-                    items,
-                    totalEstimated,
-                  });
-                  setRestockSupplier('');
-                }}
-                className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white disabled:opacity-40"
-              >
-                Create Restock PO
-              </button>
-              <button type="button" onClick={() => triggerPrint(`${activeBusiness.name}_Restock_PO_${todayIso()}`)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium">
-                <Printer className="w-3.5 h-3.5" /> {lang === 'ur' ? 'پرنٹ پی او' : 'Print PO'}
-              </button>
+              <div className="flex gap-1.5">
+                <select
+                  value={extraProductId}
+                  onChange={(e) => setExtraProductId(e.target.value)}
+                  className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 text-xs"
+                >
+                  <option value="">{isUr ? '+ مزید چیز شامل کریں...' : '+ Add extra product...'}</option>
+                  {data.products
+                    .filter((p) => !p.archived && !draftItems.some((d) => d.productId === p.id))
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.stockQty})
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!extraProductId}
+                  onClick={() => {
+                    const p = data.products.find((x) => x.id === extraProductId);
+                    if (!p) return;
+                    setDraftItems((prev) => [
+                      ...prev,
+                      {
+                        selected: true,
+                        productId: p.id,
+                        name: p.name,
+                        sku: p.sku,
+                        currentQty: p.stockQty,
+                        orderQty: Math.max(10, p.minStock * 2 - p.stockQty || 10),
+                        unitCost: p.costPrice,
+                      },
+                    ]);
+                    setExtraProductId('');
+                  }}
+                  className="rounded-lg bg-slate-900 dark:bg-slate-700 px-3 py-2 text-xs font-medium text-white disabled:opacity-40"
+                >
+                  {isUr ? 'شامل' : 'Add'}
+                </button>
+              </div>
+            </div>
+
+            {/* Editable Items Table */}
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
+                    <th className="px-3 py-2 w-10 text-center">✓</th>
+                    <th className="px-3 py-2 text-start font-semibold">{isUr ? 'آئٹم / کوڈ' : 'Product / SKU'}</th>
+                    <th className="px-3 py-2 text-center font-semibold">{isUr ? 'موجودہ' : 'Stock'}</th>
+                    <th className="px-3 py-2 text-center font-semibold">{isUr ? 'آرڈر مقدار' : 'Order Qty'}</th>
+                    <th className="px-3 py-2 text-end font-semibold">{isUr ? 'ریٹ' : 'Unit Cost'}</th>
+                    <th className="px-3 py-2 text-end font-semibold">{isUr ? 'کل رقم' : 'Line Total'}</th>
+                    <th className="px-2 py-2 w-9" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {draftItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                        {lowItems.length > 0
+                          ? (isUr ? 'اوپر "کم اسٹاک لوڈ کریں" پر کلک کریں۔' : 'Click "Load Low Stock" above to start adjusting items.')
+                          : (isUr ? 'کوئی کم اسٹاک چیز نہیں ہے۔ اوپر سے کوئی چیز شامل کریں۔' : 'No low-stock items right now. Add any product above.')}
+                      </td>
+                    </tr>
+                  ) : (
+                    draftItems.map((it, idx) => (
+                      <tr key={it.productId} className={it.selected ? '' : 'opacity-45 bg-slate-50/50 dark:bg-slate-900/50'}>
+                        <td className="px-3 py-2 text-center">
+                          <input
+                            type="checkbox"
+                            checked={it.selected}
+                            onChange={(e) =>
+                              setDraftItems((prev) =>
+                                prev.map((x, i) => (i === idx ? {...x, selected: e.target.checked} : x)),
+                              )
+                            }
+                            className="accent-teal-700 w-4 h-4 cursor-pointer"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <p className="font-semibold text-slate-900 dark:text-slate-100">{it.name}</p>
+                          <p className="font-mono text-[10px] text-slate-500">{it.sku}</p>
+                        </td>
+                        <td className="px-3 py-2 text-center font-mono font-bold text-amber-600 dark:text-amber-400">
+                          {it.currentQty}
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftItems((prev) =>
+                                  prev.map((x, i) => (i === idx ? {...x, orderQty: Math.max(1, x.orderQty - 1)} : x)),
+                                )
+                              }
+                              className="h-7 w-7 rounded border border-slate-300 dark:border-slate-700 flex items-center justify-center"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <input
+                              type="number"
+                              min={0}
+                              value={it.orderQty}
+                              onChange={(e) =>
+                                setDraftItems((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? {...x, orderQty: Math.max(0, Number(e.target.value) || 0)} : x,
+                                  ),
+                                )
+                              }
+                              className="w-16 text-center rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 py-1 font-mono font-bold"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftItems((prev) =>
+                                  prev.map((x, i) => (i === idx ? {...x, orderQty: x.orderQty + 1} : x)),
+                                )
+                              }
+                              className="h-7 w-7 rounded border border-slate-300 dark:border-slate-700 flex items-center justify-center"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-end">
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            value={it.unitCost}
+                            onChange={(e) =>
+                              setDraftItems((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? {...x, unitCost: Math.max(0, Number(e.target.value) || 0)} : x,
+                                ),
+                              )
+                            }
+                            className="w-24 text-end rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 font-mono"
+                          />
+                        </td>
+                        <td className="px-3 py-2 text-end font-mono font-bold whitespace-nowrap">
+                          {formatMoney(it.orderQty * it.unitCost, cur)}
+                        </td>
+                        <td className="px-2 py-2 text-center">
+                          <button
+                            type="button"
+                            onClick={() => setDraftItems((prev) => prev.filter((_, i) => i !== idx))}
+                            className="text-slate-400 hover:text-rose-600 p-1"
+                            aria-label="Remove"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Summary & Actions (Save PO / PDF / Share / Print) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {isUr ? 'کل تخمینہ:' : 'Estimated Total:'}{' '}
+                <span className="font-mono text-teal-700 dark:text-teal-400">
+                  {formatMoney(draftTotalEstimated, cur)}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={selectedDraftItems.length === 0}
+                  onClick={() => {
+                    createRestockOrder({
+                      supplierName: restockSupplier.trim() || (isUr ? 'عام سپلائر' : 'General Supplier'),
+                      status: 'ordered',
+                      note: restockNote.trim() || undefined,
+                      items: selectedDraftItems.map((d) => ({
+                        productId: d.productId,
+                        name: d.name,
+                        sku: d.sku,
+                        currentQty: d.currentQty,
+                        orderQty: d.orderQty,
+                        unitCost: d.unitCost,
+                      })),
+                      totalEstimated: Math.round(draftTotalEstimated * 100) / 100,
+                    });
+                    setRestockSupplier('');
+                    setRestockNote('');
+                  }}
+                  className="rounded-lg bg-teal-700 hover:bg-teal-800 px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
+                >
+                  {isUr ? 'ریسٹاک PO محفوظ کریں' : 'Save Restock PO'}
+                </button>
+                {permissions.canExportData && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={selectedDraftItems.length === 0 || poPdfBusy}
+                      onClick={() => exportRestockOrderPdf(buildOrderFromDraft(), false)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                    >
+                      <FileDown className="w-3.5 h-3.5" /> {isUr ? 'PO PDF ڈاؤنلوڈ' : 'Download PO PDF'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedDraftItems.length === 0 || poPdfBusy}
+                      onClick={() => exportRestockOrderPdf(buildOrderFromDraft(), true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium disabled:opacity-40"
+                    >
+                      <Share2 className="w-3.5 h-3.5" /> {isUr ? 'شیئر' : 'Share'}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
+          {/* Saved Restock Orders History */}
           <div className="space-y-3">
             {data.restockOrders.length === 0 ? (
-              <p className="text-center text-sm text-slate-400 py-8">No restock orders created yet.</p>
+              <p className="text-center text-sm text-slate-400 py-8">
+                {isUr ? 'ابھی کوئی ریسٹاک آرڈر محفوظ نہیں۔' : 'No restock orders created yet.'}
+              </p>
             ) : (
-              data.restockOrders.map((order) => (
-                <div key={order.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-sm">{order.number} · {order.supplierName}</p>
-                      <p className="text-xs text-slate-500">{String(order.createdAt || '').slice(0, 10)} · {order.items.length} items · Est. {formatMoney(order.totalEstimated, cur)} · {order.status}</p>
+              data.restockOrders.map((order) => {
+                const isReceived = order.status === 'received';
+                const receivedItemsCount = order.items.filter((i) => i.received !== false && (i.receivedQty ?? i.orderQty) > 0).length;
+                return (
+                  <div key={order.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-sm flex flex-wrap items-center gap-2">
+                          <span>{order.number} · {order.supplierName}</span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
+                              isReceived
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                            }`}
+                          >
+                            {isReceived ? (isUr ? 'موصول شدہ' : 'RECEIVED') : (isUr ? 'زیرِ التواء' : 'ORDERED')}
+                          </span>
+                        </p>
+                        <p className="text-xs text-slate-500 font-mono mt-0.5">
+                          {String(order.createdAt || '').slice(0, 10)} ·{' '}
+                          {isReceived
+                            ? `${receivedItemsCount}/${order.items.length} ${isUr ? 'موصول' : 'received'}`
+                            : `${order.items.length} ${isUr ? 'اشیاء' : 'items'}`}{' '}
+                          · {formatMoney(order.totalEstimated, cur)}
+                        </p>
+                        {order.note && <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{order.note}</p>}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {permissions.canExportData && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={poPdfBusy}
+                              onClick={() => exportRestockOrderPdf(order, false)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium disabled:opacity-40"
+                            >
+                              <FileDown className="w-3.5 h-3.5" /> PDF
+                            </button>
+                            <button
+                              type="button"
+                              disabled={poPdfBusy}
+                              onClick={() => exportRestockOrderPdf(order, true)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium disabled:opacity-40"
+                            >
+                              <Share2 className="w-3.5 h-3.5" /> {isUr ? 'شیئر' : 'Share'}
+                            </button>
+                          </>
+                        )}
+                        {!isReceived && (
+                          <button
+                            type="button"
+                            onClick={() => openReceiveModal(order)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 text-xs font-bold text-white"
+                          >
+                            <PackageCheck className="w-3.5 h-3.5" />
+                            {isUr ? 'وصول اور ایڈجسٹ کریں' : 'Receive & Adjust Stock'}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    {order.status !== 'received' && (
-                      <button
-                        type="button"
-                        onClick={() => receiveRestockOrder(order.id)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white"
-                      >
-                        <PackageCheck className="w-3.5 h-3.5" /> Receive into Stock
-                      </button>
-                    )}
+
+                    {/* Compact Ordered / Received summary */}
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-400 pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                      {order.items.map((it) => {
+                        const got = it.received !== false ? (it.receivedQty ?? it.orderQty) : 0;
+                        return (
+                          <span key={it.productId} className={isReceived && got === 0 ? 'line-through text-rose-500' : ''}>
+                            <strong>{it.name}</strong>: {isReceived ? `${got}/${it.orderQty}` : `×${it.orderQty}`}
+                          </span>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -1207,6 +1681,176 @@ export const StockView: React.FC = () => {
             );
           }}
         />
+      )}
+
+      {/* Receive Stock Adjustment Modal — verify which supplier items arrived & adjust quantities before adding to stock */}
+      {receiveOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 backdrop-blur-sm overflow-y-auto">
+          <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden my-auto">
+            <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {isUr ? 'اسٹاک وصولی ایڈجسٹمنٹ' : 'Receive Stock Adjustment'} · {receiveOrder.number}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {receiveOrder.supplierName} —{' '}
+                  {isUr
+                    ? 'جو چیز سپلائر نے دی ہے اس پر ٹک کریں اور اصل تعداد درست کریں۔'
+                    : 'Check items that actually arrived and adjust received quantities & unit costs.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReceiveOrder(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto p-4">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
+                    <th className="px-2.5 py-2 text-center w-12">{isUr ? 'ملا؟' : 'Got?'}</th>
+                    <th className="px-2.5 py-2 text-start font-semibold">{isUr ? 'آئٹم' : 'Item'}</th>
+                    <th className="px-2.5 py-2 text-center font-semibold">{isUr ? 'آرڈر' : 'Ordered'}</th>
+                    <th className="px-2.5 py-2 text-center font-semibold">{isUr ? 'وصول مقدار' : 'Received Qty'}</th>
+                    <th className="px-2.5 py-2 text-end font-semibold">{isUr ? 'ریٹ' : 'Unit Cost'}</th>
+                    <th className="px-2.5 py-2 text-end font-semibold">{isUr ? 'کل' : 'Total'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {receiveDraft.map((it, idx) => (
+                    <tr key={it.productId} className={it.received ? '' : 'opacity-45 bg-rose-50/40 dark:bg-rose-950/20'}>
+                      <td className="px-2.5 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          checked={it.received}
+                          onChange={(e) =>
+                            setReceiveDraft((prev) =>
+                              prev.map((x, i) => (i === idx ? {...x, received: e.target.checked} : x)),
+                            )
+                          }
+                          className="accent-emerald-700 w-4 h-4 cursor-pointer"
+                        />
+                      </td>
+                      <td className="px-2.5 py-2">
+                        <p className="font-semibold text-slate-900 dark:text-slate-100">{it.name}</p>
+                        <p className="font-mono text-[10px] text-slate-500">{it.sku}</p>
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-mono text-slate-500">{it.orderQty}</td>
+                      <td className="px-2.5 py-2">
+                        <div className="flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            disabled={!it.received}
+                            onClick={() =>
+                              setReceiveDraft((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? {...x, receivedQty: Math.max(0, x.receivedQty - 1)} : x,
+                                ),
+                              )
+                            }
+                            className="h-7 w-7 rounded border border-slate-300 dark:border-slate-700 flex items-center justify-center disabled:opacity-40"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <input
+                            type="number"
+                            min={0}
+                            disabled={!it.received}
+                            value={it.received ? it.receivedQty : 0}
+                            onChange={(e) =>
+                              setReceiveDraft((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? {...x, receivedQty: Math.max(0, Number(e.target.value) || 0)} : x,
+                                ),
+                              )
+                            }
+                            className="w-16 text-center rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 py-1 font-mono font-bold disabled:opacity-40"
+                          />
+                          <button
+                            type="button"
+                            disabled={!it.received}
+                            onClick={() =>
+                              setReceiveDraft((prev) =>
+                                prev.map((x, i) => (i === idx ? {...x, receivedQty: x.receivedQty + 1} : x)),
+                              )
+                            }
+                            className="h-7 w-7 rounded border border-slate-300 dark:border-slate-700 flex items-center justify-center disabled:opacity-40"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-2 text-end">
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          disabled={!it.received}
+                          value={it.unitCost}
+                          onChange={(e) =>
+                            setReceiveDraft((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? {...x, unitCost: Math.max(0, Number(e.target.value) || 0)} : x,
+                              ),
+                            )
+                          }
+                          className="w-24 text-end rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 font-mono disabled:opacity-40"
+                        />
+                      </td>
+                      <td className="px-2.5 py-2 text-end font-mono font-bold whitespace-nowrap">
+                        {formatMoney(it.received ? it.receivedQty * it.unitCost : 0, cur)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
+              <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {isUr ? 'موصول شدہ کل:' : 'Adjusted Total:'}{' '}
+                <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                  {formatMoney(receiveDraftTotal, cur)}
+                </span>{' '}
+                <span className="text-xs font-normal text-slate-500">
+                  ({receiveDraft.filter((x) => x.received && x.receivedQty > 0).length}/{receiveDraft.length})
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReceiveOrder(null)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium"
+                >
+                  {isUr ? 'منسوخ' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    receiveRestockOrder(
+                      receiveOrder.id,
+                      receiveDraft.map((d) => ({
+                        productId: d.productId,
+                        received: d.received,
+                        receivedQty: d.received ? Math.max(0, d.receivedQty) : 0,
+                        unitCost: Math.max(0, d.unitCost),
+                      })),
+                    );
+                    setReceiveOrder(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-xs font-bold text-white"
+                >
+                  <PackageCheck className="w-4 h-4" />
+                  {isUr ? 'تصدیق کریں اور اسٹاک میں شامل کریں' : 'Confirm & Add to Stock'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {Download, Printer, Sparkles, Trash2, TrendingUp, UtensilsCrossed} from 'lucide-react';
+import {Download, Printer, Sparkles, Trash2, Pencil, Check, X, TrendingUp, UtensilsCrossed} from 'lucide-react';
 import {useERP} from '../store/ERPContext';
 import {MathInput} from '../components/MathInput';
 import {SortBar, sortItems, type SortOption} from '../components/SortBar';
@@ -15,7 +15,7 @@ import {
 } from '../utils/expenseSmart';
 
 export const ExpensesView: React.FC = () => {
-  const {data, activeBusiness, addExpense, softDelete, notify, settings, permissions, navFocus, navigateTo, clearNavFocus} = useERP();
+  const {data, activeBusiness, addExpense, updateExpense, softDelete, notify, settings, permissions, navFocus, navigateTo, clearNavFocus} = useERP();
   const cur = activeBusiness.currencySymbol;
   const lang = settings.language;
 
@@ -31,6 +31,15 @@ export const ExpensesView: React.FC = () => {
   const [monthKey, setMonthKey] = useState(todayIso().slice(0, 7));
   const [sortBy, setSortBy] = useState<SortOption>('date_desc');
   const [search, setSearch] = useState('');
+
+  // Inline edit state for expense rows
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDate, setEditDate] = useState(todayIso());
+  const [editScope, setEditScope] = useState<'shop' | 'extra'>('shop');
+  const [editCategory, setEditCategory] = useState<string>(FOOD_MASHAM_CATEGORY);
+  const [editTitle, setEditTitle] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [editAmount, setEditAmount] = useState(0);
 
   // Auto-detect category & scope as user types title/note (e.g., sabzi, pyaz, pataty, mirch, salaad, gosht -> Food / Masham)
   const smartMatch = useMemo(() => detectSmartExpenseCategory(`${title} ${note}`), [title, note]);
@@ -381,13 +390,70 @@ export const ExpensesView: React.FC = () => {
                 const isMasham =
                   e.category === FOOD_MASHAM_CATEGORY ||
                   detectSmartExpenseCategory(`${e.title} ${e.note}`).category === FOOD_MASHAM_CATEGORY;
+                const isEditing = editingId === e.id;
+                if (isEditing) {
+                  return (
+                    <tr key={e.id} className="bg-teal-50/40 dark:bg-teal-950/20">
+                      <td className="px-2 py-2">
+                        <input type="date" value={editDate} onChange={(ev) => setEditDate(ev.target.value)} className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-mono" />
+                      </td>
+                      <td className="px-2 py-2">
+                        <select value={editScope} onChange={(ev) => setEditScope(ev.target.value as 'shop' | 'extra')} className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs">
+                          <option value="shop">{lang === 'ur' ? 'دکان' : 'Shop'}</option>
+                          <option value="extra">{lang === 'ur' ? 'اضافی' : 'Extra'}</option>
+                        </select>
+                      </td>
+                      <td className="px-2 py-2">
+                        <select value={editCategory} onChange={(ev) => setEditCategory(ev.target.value)} className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs">
+                          {EXPENSE_CATEGORIES.map((c) => <option key={c} value={c}>{getExpenseCategoryLabel(c, lang)}</option>)}
+                        </select>
+                      </td>
+                      <td className="px-2 py-2" colSpan={2}>
+                        <div className="flex flex-col sm:flex-row gap-1.5">
+                          <input type="text" value={editTitle} onChange={(ev) => setEditTitle(ev.target.value)} placeholder={lang === 'ur' ? 'عنوان' : 'Title'} className="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs" />
+                          <input type="text" value={editNote} onChange={(ev) => setEditNote(ev.target.value)} placeholder={lang === 'ur' ? 'نوٹ' : 'Note'} className="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs" />
+                        </div>
+                      </td>
+                      <td className="px-2 py-2">
+                        <MathInput value={editAmount} onChange={setEditAmount} prefix={cur} />
+                      </td>
+                      <td className="no-print px-2 py-2 text-end whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!editTitle.trim() || editAmount <= 0) {
+                                notify(lang === 'ur' ? 'عنوان اور صفر سے بڑی رقم درج کریں' : 'Enter title and amount > 0', 'error');
+                                return;
+                              }
+                              updateExpense(e.id, {date: editDate, scope: editScope, category: editCategory, title: editTitle.trim(), note: editNote.trim(), amount: editAmount});
+                              setEditingId(null);
+                            }}
+                            className="rounded bg-teal-700 p-1.5 text-white hover:bg-teal-800"
+                            aria-label="Save expense"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="rounded border border-slate-300 dark:border-slate-700 p-1.5 text-slate-600 dark:text-slate-300"
+                            aria-label="Cancel edit"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                }
                 return (
                   <tr key={e.id}>
                     <td className="px-4 py-2.5 font-mono text-xs">
                       <button
                         type="button"
                         onClick={() => navigateTo('roznamcha', {date: e.date})}
-                        title={lang === 'ur' ? 'اس دن کا روزنامچہ کھولیں' : 'Open cashbook for this date'}
+                        title={lang === 'ur' ? 'اس دن کا روزنامچہ کھولیں' : 'Open Cashbook for this date'}
                         className="hover:text-teal-700 dark:hover:text-teal-400 underline decoration-dotted underline-offset-2"
                       >
                         {e.date}
@@ -403,8 +469,29 @@ export const ExpensesView: React.FC = () => {
                       {e.deviceName ? ` · ${e.deviceName}` : ''}
                     </td>
                     <td className="px-4 py-2.5 text-end font-mono tabular-nums font-semibold">{formatMoney(e.amount, cur)}</td>
-                    <td className="no-print px-4 py-2.5 text-end">
-                      <button type="button" onClick={() => softDelete('expense', e.id)} className="text-rose-600 hover:underline"><Trash2 className="w-3.5 h-3.5 inline" /></button>
+                    <td className="no-print px-4 py-2.5 text-end whitespace-nowrap">
+                      <div className="inline-flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(e.id);
+                            setEditDate(e.date);
+                            setEditScope(e.scope);
+                            setEditCategory(e.category);
+                            setEditTitle(e.title);
+                            setEditNote(e.note || '');
+                            setEditAmount(e.amount);
+                          }}
+                          className="text-teal-700 dark:text-teal-400 hover:opacity-80"
+                          aria-label="Edit expense"
+                          title={lang === 'ur' ? 'ترمیم کریں' : 'Edit'}
+                        >
+                          <Pencil className="w-3.5 h-3.5 inline" />
+                        </button>
+                        <button type="button" onClick={() => softDelete('expense', e.id)} className="text-rose-600 hover:opacity-80" aria-label="Delete expense" title={lang === 'ur' ? 'حذف کریں' : 'Delete'}>
+                          <Trash2 className="w-3.5 h-3.5 inline" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );

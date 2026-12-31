@@ -207,18 +207,29 @@ export const SettingsView: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
-        {([
-          ['business', settings.language === 'ur' ? 'کاروبار' : 'Business Profiles'],
-          ['prefs', settings.language === 'ur' ? 'زبان اور اصول' : 'Language, Scale & Rules'],
-          ['security', settings.language === 'ur' ? 'لاک اور اسٹاف' : 'App Lock & Staff Roles'],
-          ['sync', settings.language === 'ur' ? 'ڈویلپر / ڈیوائس لنک اور سنک' : 'Accounts, Dev & Device Link'],
-          ['audit', settings.language === 'ur' ? 'آڈٹ لاگز' : 'Audit Logs'],
-        ] as const).map(([id, label]) => (
-          <button key={id} type="button" onClick={() => setTab(id)} className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${tab === id ? 'bg-white dark:bg-slate-900 shadow-sm' : 'text-slate-600 dark:text-slate-300'}`}>
-            {label}
-          </button>
-        ))}
+      <div className="no-print sticky top-14 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-2 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+        <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-200/70 dark:bg-slate-800 p-1">
+          {([
+            ['business', settings.language === 'ur' ? 'کاروبار' : 'Business Profiles'],
+            ['prefs', settings.language === 'ur' ? 'زبان اور اصول' : 'Language, Scale & Rules'],
+            ['security', settings.language === 'ur' ? 'لاک اور اسٹاف' : 'App Lock & Staff Roles'],
+            ['sync', settings.language === 'ur' ? 'ڈویلپر / ڈیوائس لنک اور سنک' : 'Accounts, Dev & Device Link'],
+            ['audit', settings.language === 'ur' ? 'آڈٹ لاگز' : 'Audit Logs'],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
+                tab === id
+                  ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {tab === 'business' && (
@@ -469,14 +480,24 @@ export const SettingsView: React.FC = () => {
           </div>
 
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-            <h3 className="text-sm font-semibold flex items-center gap-2"><Shield className="w-4 h-4 text-teal-700" /> Staff Roles & Active Operator</h3>
-            <p className="text-xs text-slate-500">Current Operator: <strong className="text-slate-900 dark:text-slate-100">{activeStaff.name} ({activeStaff.role})</strong></p>
+            <h3 className="text-sm font-semibold flex items-center gap-2">
+              <Shield className="w-4 h-4 text-teal-700" />
+              {settings.language === 'ur' ? 'اسٹاف رولز، آپریٹر اور ذاتی دستخط (PNG)' : 'Staff Roles, Active Operator & Personal Signature (PNG)'}
+            </h3>
+            <p className="text-xs text-slate-500">
+              {settings.language === 'ur' ? 'موجودہ آپریٹر:' : 'Current Operator:'}{' '}
+              <strong className="text-slate-900 dark:text-slate-100">{activeStaff.name} ({activeStaff.role})</strong>
+              {' · '}
+              {settings.language === 'ur'
+                ? 'ہر صارف اپنا ایک PNG دستخط اپ لوڈ کر سکتا ہے جو ہر رسید، کھاتہ اور PDF پر خود آئے گا۔'
+                : 'Each user can upload one transparent PNG signature that appears automatically on every receipt, ledger, and PDF they issue.'}
+            </p>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-              <input type="text" value={staffName} onChange={(e) => setStaffName(e.target.value)} placeholder="Staff name" className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm" />
+              <input type="text" value={staffName} onChange={(e) => setStaffName(e.target.value)} placeholder={settings.language === 'ur' ? 'صارف کا نام' : 'Staff name'} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm" />
               <select value={staffRole} onChange={(e) => setStaffRole(e.target.value as StaffRole)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm">
                 {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
               </select>
-              <input type="text" value={staffPhone} onChange={(e) => setStaffPhone(e.target.value)} placeholder="Phone" className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono" />
+              <input type="text" value={staffPhone} onChange={(e) => setStaffPhone(e.target.value)} placeholder={settings.language === 'ur' ? 'فون نمبر' : 'Phone'} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono" />
               <button
                 type="button"
                 onClick={() => {
@@ -485,25 +506,109 @@ export const SettingsView: React.FC = () => {
                   setStaffName('');
                   setStaffPhone('');
                 }}
-                className="rounded-lg bg-teal-700 px-3 py-2 text-xs font-medium text-white"
+                className="rounded-lg bg-teal-700 hover:bg-teal-800 px-3 py-2 text-xs font-medium text-white"
               >
-                Add Staff
+                {settings.language === 'ur' ? 'اسٹاف شامل کریں' : 'Add Staff'}
               </button>
             </div>
             <div className="divide-y divide-slate-100 dark:divide-slate-800 pt-2">
               {data.staff.map((s) => (
-                <div key={s.id} className="py-2 flex items-center justify-between text-sm">
-                  <div>
-                    <span className="font-medium">{s.name}</span>
+                <div key={s.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+                  <div className="min-w-0">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">{s.name}</span>
                     <span className="ms-2 text-xs text-slate-500">{s.role}</span>
+                    {s.phone && <span className="ms-2 text-xs font-mono text-slate-400">{s.phone}</span>}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => updateSettings({activeStaffId: s.id})}
-                    className={`rounded px-2.5 py-1 text-xs font-medium ${settings.activeStaffId === s.id ? 'bg-teal-700 text-white' : 'border border-slate-300 dark:border-slate-700'}`}
-                  >
-                    {settings.activeStaffId === s.id ? 'Active' : 'Switch'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {s.signatureDataUrl ? (
+                      <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-white px-2 py-1">
+                        <img
+                          src={s.signatureDataUrl}
+                          alt={`${s.name} signature`}
+                          className="h-7 max-w-[90px] object-contain"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            upsertStaff({
+                              id: s.id,
+                              name: s.name,
+                              role: s.role,
+                              phone: s.phone,
+                              active: s.active,
+                              signatureDataUrl: undefined,
+                            })
+                          }
+                          className="text-[11px] text-rose-600 hover:underline px-1"
+                        >
+                          {settings.language === 'ur' ? 'ہٹائیں' : 'Remove'}
+                        </button>
+                      </div>
+                    ) : null}
+                    <label className="cursor-pointer rounded-lg border border-teal-600/40 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap">
+                      {s.signatureDataUrl
+                        ? (settings.language === 'ur' ? 'دستخط بدلیں (PNG)' : 'Change Sign (PNG)')
+                        : (settings.language === 'ur' ? 'دستخط اپ لوڈ (PNG)' : 'Upload Sign (PNG)')}
+                      <input
+                        type="file"
+                        accept="image/png"
+                        className="hidden"
+                        onChange={(ev) => {
+                          const file = ev.target.files?.[0];
+                          ev.target.value = '';
+                          if (!file) return;
+                          if (!file.type.includes('png') && !file.name.toLowerCase().endsWith('.png')) {
+                            notify(
+                              settings.language === 'ur'
+                                ? 'براہ کرم صرف PNG دستخط فائل منتخب کریں'
+                                : 'Please upload a PNG file for a clean transparent signature',
+                              'error',
+                            );
+                            return;
+                          }
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            const rawDataUrl = String(reader.result || '');
+                            const img = new Image();
+                            img.onload = () => {
+                              const maxW = 420;
+                              const maxH = 160;
+                              const ratio = Math.min(1, maxW / (img.width || maxW), maxH / (img.height || maxH));
+                              const canvas = document.createElement('canvas');
+                              canvas.width = Math.max(1, Math.round((img.width || maxW) * ratio));
+                              canvas.height = Math.max(1, Math.round((img.height || maxH) * ratio));
+                              const ctx = canvas.getContext('2d');
+                              if (!ctx) return;
+                              // Keep pure transparent PNG background
+                              ctx.clearRect(0, 0, canvas.width, canvas.height);
+                              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                              const cleanPng = canvas.toDataURL('image/png');
+                              upsertStaff({
+                                id: s.id,
+                                name: s.name,
+                                role: s.role,
+                                phone: s.phone,
+                                active: s.active,
+                                signatureDataUrl: cleanPng,
+                              });
+                            };
+                            img.onerror = () => {
+                              notify(settings.language === 'ur' ? 'PNG تصویر پڑھنے میں مسئلہ آیا' : 'Could not read PNG signature image', 'error');
+                            };
+                            img.src = rawDataUrl;
+                          };
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => updateSettings({activeStaffId: s.id})}
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-medium ${settings.activeStaffId === s.id ? 'bg-teal-700 text-white' : 'border border-slate-300 dark:border-slate-700'}`}
+                    >
+                      {settings.activeStaffId === s.id ? (settings.language === 'ur' ? 'فعال' : 'Active') : (settings.language === 'ur' ? 'منتخب کریں' : 'Switch')}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -638,7 +743,7 @@ export const SettingsView: React.FC = () => {
                   Smart Universal .json Backup Importer
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Works on mobile & PC — supports IPKbizpro backups, LAN packets, and older flat JSON exports (Stock, Khata, Invoices, Expenses, Roznamcha, Diary).
+                  Works on mobile & PC — supports IPKbizpro backups, LAN packets, and older flat JSON exports (Stock, Khata, Invoices, Expenses, Cashbook, Diary).
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -698,13 +803,17 @@ export const SettingsView: React.FC = () => {
                       <span className="capitalize text-slate-600 dark:text-slate-400">
                         {k === 'roznamcha'
                           ? settings.language === 'ur'
-                            ? 'روزنامچہ / کیش بک'
-                            : 'Cashbook / Roznamcha'
-                          : k === 'expenses'
+                            ? 'روزنامچہ'
+                            : 'Cashbook'
+                          : k === 'diary'
                             ? settings.language === 'ur'
-                              ? 'اخراجات / خرچہ'
-                              : 'Expenses / Kharcha'
-                            : k}
+                              ? 'ڈائری'
+                              : 'Diary'
+                            : k === 'expenses'
+                              ? settings.language === 'ur'
+                                ? 'اخراجات'
+                                : 'Expenses'
+                              : k}
                       </span>
                       <span className="font-mono font-semibold tabular-nums">{n}</span>
                     </div>
@@ -715,7 +824,7 @@ export const SettingsView: React.FC = () => {
                 )}
                 {importPreview.diagnostics && (
                   <details
-                    open={(importPreview.counts.roznamcha || 0) === 0 || (importPreview.counts.expenses || 0) === 0}
+                    open={(importPreview.counts.roznamcha || 0) === 0 || (importPreview.counts.diary || 0) === 0 || (importPreview.counts.expenses || 0) === 0}
                     className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/70 p-2.5 text-[11px]"
                   >
                     <summary className="cursor-pointer font-medium text-slate-700 dark:text-slate-300 flex items-center justify-between gap-2">

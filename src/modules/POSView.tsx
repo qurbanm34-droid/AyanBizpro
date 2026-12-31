@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useMemo, useRef, useState} from 'react';
 import {
   Barcode,
   ScanBarcode,
@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   X,
   Download,
+  Share2,
 } from 'lucide-react';
 import {useERP} from '../store/ERPContext';
 import {APP_BRAND} from '../config/branding';
@@ -20,10 +21,10 @@ import {PrintBrandHeader, PrintBrandFooter} from '../components/PrintBrandHeader
 import type {Invoice, InvoiceItem} from '../types/erp';
 import {parsePriceEncodedEan13} from '../utils/ean13';
 import {formatMoney} from '../utils/mathEval';
-import {exportToExcel, todayIso, triggerPrint} from '../utils/export';
+import {downloadElementAsPdf, exportToExcel, todayIso, triggerPrint} from '../utils/export';
 
 export const POSView: React.FC = () => {
-  const {data, activeBusiness, recordInvoice, upsertParty, softDelete, notify, settings, permissions} = useERP();
+  const {data, activeBusiness, activeStaff, recordInvoice, upsertParty, softDelete, notify, settings, permissions} = useERP();
   const cur = activeBusiness.currencySymbol;
   const lang = settings.language;
 
@@ -40,6 +41,9 @@ export const POSView: React.FC = () => {
   const [paidBank, setPaidBank] = useState(0);
   const [note, setNote] = useState('');
   const [receiptInvoice, setReceiptInvoice] = useState<Invoice | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [sharingPdf, setSharingPdf] = useState(false);
+  const receiptRef = useRef<HTMLDivElement | null>(null);
   const [quickCustName, setQuickCustName] = useState('');
   const [showScanner, setShowScanner] = useState(false);
 
@@ -204,7 +208,7 @@ export const POSView: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="no-print sticky top-14 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-2 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
           <button
             type="button"
@@ -572,81 +576,399 @@ export const POSView: React.FC = () => {
         </div>
       )}
 
-      {/* Printable Receipt Modal */}
+      {/* Printable Receipt Modal — Official Shop Bill Pad with Download, Share & Print */}
       {receiptInvoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="print-sheet w-full max-w-sm rounded-2xl bg-white text-slate-900 p-6 shadow-xl space-y-4">
-            <div className="no-print flex justify-between items-center">
-              <span className="text-xs font-semibold text-slate-500">Printable Receipt</span>
-              <div className="flex gap-2">
-                <button type="button" onClick={() => triggerPrint(`${activeBusiness.name}_Receipt_${receiptInvoice.number}`)} className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white">
-                  <Printer className="w-3.5 h-3.5" /> {lang === 'ur' ? 'پرنٹ / پی ڈی ایف' : 'Print / PDF'}
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm overflow-y-auto">
+          <div className="w-full max-w-md rounded-2xl bg-slate-100 text-slate-900 p-4 shadow-2xl space-y-3 my-auto">
+            <div className="no-print flex flex-wrap justify-between items-center gap-2 border-b border-slate-200 pb-2.5">
+              <span className="text-xs font-bold text-slate-800">
+                {lang === 'ur' ? 'آفیشل بل رسید' : 'Official Bill Receipt'}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={downloadingPdf || sharingPdf}
+                  onClick={async () => {
+                    if (!receiptRef.current) return;
+                    setDownloadingPdf(true);
+                    try {
+                      await downloadElementAsPdf(
+                        receiptRef.current,
+                        `${activeBusiness.name}_Receipt_${receiptInvoice.number}`,
+                        {mode: 'thermal80'},
+                      );
+                      notify(
+                        lang === 'ur'
+                          ? 'رسید PDF ڈاؤنلوڈ ہو گئی — اب آپ پرنٹ کر سکتے ہیں'
+                          : 'Receipt PDF downloaded — ready to print',
+                        'success',
+                      );
+                    } catch (err) {
+                      notify(
+                        err instanceof Error ? err.message : (lang === 'ur' ? 'PDF بنانے میں مسئلہ آیا' : 'Failed to generate PDF'),
+                        'error',
+                      );
+                    } finally {
+                      setDownloadingPdf(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 px-2.5 py-1.5 text-xs font-semibold text-white"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {downloadingPdf
+                    ? (lang === 'ur' ? 'بن رہی ہے...' : 'Saving...')
+                    : (lang === 'ur' ? 'PDF' : 'PDF')}
                 </button>
-                <button type="button" onClick={() => setReceiptInvoice(null)} className="p-1.5 rounded-lg hover:bg-slate-100">
+                <button
+                  type="button"
+                  disabled={downloadingPdf || sharingPdf}
+                  onClick={async () => {
+                    if (!receiptRef.current) return;
+                    setSharingPdf(true);
+                    try {
+                      await downloadElementAsPdf(
+                        receiptRef.current,
+                        `${activeBusiness.name}_Receipt_${receiptInvoice.number}`,
+                        {
+                          mode: 'thermal80',
+                          share: true,
+                          shareTitle: `${activeBusiness.name} - ${receiptInvoice.number}`,
+                        },
+                      );
+                    } catch (err) {
+                      notify(
+                        err instanceof Error ? err.message : (lang === 'ur' ? 'شیئر کرنے میں مسئلہ آیا' : 'Failed to share PDF'),
+                        'error',
+                      );
+                    } finally {
+                      setSharingPdf(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 px-2.5 py-1.5 text-xs font-semibold text-white"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  {sharingPdf
+                    ? (lang === 'ur' ? 'شیئر...' : 'Sharing...')
+                    : (lang === 'ur' ? 'شیئر' : 'Share')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerPrint(`${activeBusiness.name}_Receipt_${receiptInvoice.number}`)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                >
+                  <Printer className="w-3.5 h-3.5" /> {lang === 'ur' ? 'پرنٹ' : 'Print'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReceiptInvoice(null)}
+                  className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-600"
+                  aria-label="Close receipt"
+                >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
-            <div className="text-center border-b border-dashed border-slate-300 pb-3">
-              {activeBusiness.logoDataUrl && (
-                <img
-                  src={activeBusiness.logoDataUrl}
-                  alt={activeBusiness.name}
-                  className="mx-auto mb-2 h-12 w-12 rounded-lg object-contain border border-slate-200 bg-white p-0.5"
-                />
-              )}
-              <h3 className="text-lg font-bold">{activeBusiness.name}</h3>
-              {activeBusiness.address && <p className="text-xs text-slate-600">{activeBusiness.address}</p>}
-              {activeBusiness.phone && <p className="text-xs font-mono text-slate-600">{activeBusiness.phone}</p>}
-              <p className="mt-1 text-xs font-mono">{receiptInvoice.number} · {receiptInvoice.date}</p>
-              <p className="text-xs">{lang === 'ur' ? 'گاہک' : 'Party'}: {receiptInvoice.partyName}</p>
-              <p className="mt-0.5 text-[11px] text-slate-500">
-                {lang === 'ur' ? 'رسید بنانے والا' : 'Created by'}: <strong className="text-slate-700">{receiptInvoice.actor || '—'}</strong>
-                {receiptInvoice.deviceName ? ` · ${receiptInvoice.deviceName}` : ''}
-              </p>
-            </div>
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-slate-200">
-                  <th className="py-1 text-start">Item</th>
-                  <th className="py-1 text-center">Qty</th>
-                  <th className="py-1 text-end">Amt</th>
-                </tr>
-              </thead>
-              <tbody>
-                {receiptInvoice.items.map((it, idx) => (
-                  <tr key={idx}>
-                    <td className="py-1">{it.name}</td>
-                    <td className="py-1 text-center font-mono">{it.qty}</td>
-                    <td className="py-1 text-end font-mono tabular-nums">{formatMoney(it.lineTotal, cur)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="border-t border-dashed border-slate-300 pt-2 text-xs space-y-1">
-              <div className="flex justify-between font-bold text-sm">
-                <span>Total</span>
-                <span className="font-mono">{formatMoney(receiptInvoice.total, cur)}</span>
+
+            {/* Official Shop Bill Pad Preview */}
+            <div
+              ref={receiptRef}
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+              className="print-sheet mx-auto w-full bg-white text-slate-900 shadow-md"
+              style={{
+                backgroundColor: '#ffffff',
+                color: '#0f172a',
+                border: '2px solid #0f172a',
+                borderRadius: '4px',
+                overflow: 'hidden',
+              }}
+            >
+              {/* Dark Top Banner */}
+              <div
+                style={{
+                  backgroundColor: '#0f172a',
+                  color: '#ffffff',
+                  padding: '6px 12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: '10px',
+                  fontWeight: 700,
+                  letterSpacing: '0.4px',
+                }}
+              >
+                <span>
+                  {receiptInvoice.kind === 'return'
+                    ? (lang === 'ur' ? 'سیل ریٹرن سلپ' : 'SALE RETURN BILL')
+                    : (lang === 'ur' ? 'آفیشل کیش میمو / بل' : 'OFFICIAL CASH MEMO / BILL')}
+                </span>
+                <span style={{fontFamily: 'monospace'}}>{receiptInvoice.number}</span>
               </div>
-              <div className="flex justify-between"><span>Cash Paid</span><span className="font-mono">{formatMoney(receiptInvoice.paidCash, cur)}</span></div>
-              <div className="flex justify-between"><span>Bank Paid</span><span className="font-mono">{formatMoney(receiptInvoice.paidBank, cur)}</span></div>
-              <div className="flex justify-between"><span>Udhar Balance</span><span className="font-mono">{formatMoney(receiptInvoice.udharAmount, cur)}</span></div>
-            </div>
-            {receiptInvoice.note && <p className="text-[11px] text-slate-600 border-t border-slate-100 pt-2">Note: {receiptInvoice.note}</p>}
-            <div className="flex justify-center pt-1">
-              <BarcodeSvg value={receiptInvoice.number} height={28} fontSize={9} />
-            </div>
-            <p className="text-center text-[10px] text-slate-500">{activeBusiness.invoiceFooter}</p>
-            <div className="flex items-center justify-center gap-1.5 border-t border-slate-100 pt-2 text-[10px] text-slate-500">
-              <img
-                src={APP_BRAND.logoUrl}
-                alt={APP_BRAND.name}
-                className="h-4 w-4 rounded object-contain"
-              />
-              <span>
-                {lang === 'ur' ? 'تیار کردہ:' : 'Powered by'}{' '}
-                <strong className="text-slate-700">{APP_BRAND.name}</strong>
-              </span>
+
+              {/* Letterhead Body */}
+              <div style={{padding: '12px 12px 10px'}}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    paddingBottom: '10px',
+                    borderBottom: '3px double #0f766e',
+                  }}
+                >
+                  {activeBusiness.logoDataUrl ? (
+                    <img
+                      src={activeBusiness.logoDataUrl}
+                      alt={activeBusiness.name}
+                      style={{
+                        width: '50px',
+                        height: '50px',
+                        borderRadius: '6px',
+                        objectFit: 'contain',
+                        border: '1.5px solid #0f766e',
+                        backgroundColor: '#ffffff',
+                        padding: '2px',
+                        flexShrink: 0,
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: '44px',
+                        height: '44px',
+                        borderRadius: '6px',
+                        backgroundColor: '#0f766e',
+                        color: '#ffffff',
+                        fontWeight: 800,
+                        fontSize: '20px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {activeBusiness.name.slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                  <div style={{minWidth: 0, flex: 1}}>
+                    <h3 style={{fontSize: '17px', fontWeight: 800, lineHeight: 1.15, margin: 0, color: '#0f172a'}}>
+                      {activeBusiness.name}
+                    </h3>
+                    {activeBusiness.ownerName && (
+                      <p style={{fontSize: '10px', margin: '2px 0 0', color: '#334155', fontWeight: 600}}>
+                        {lang === 'ur' ? 'مالک:' : 'Prop:'} {activeBusiness.ownerName}
+                      </p>
+                    )}
+                    {(activeBusiness.address || activeBusiness.phone) && (
+                      <p style={{fontSize: '10px', margin: '1px 0 0', color: '#475569'}}>
+                        {[activeBusiness.address, activeBusiness.phone].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Party & Date Meta Box */}
+                <div
+                  style={{
+                    marginTop: '8px',
+                    padding: '6px 8px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#f8fafc',
+                    borderRadius: '4px',
+                    fontSize: '11px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                  }}
+                >
+                  <div>
+                    <div style={{fontSize: '9px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase'}}>
+                      {lang === 'ur' ? 'گاہک کا نام' : 'Billed To'}
+                    </div>
+                    <div style={{fontWeight: 800, color: '#0f172a'}}>{receiptInvoice.partyName}</div>
+                    <div style={{fontSize: '9.5px', color: '#475569'}}>
+                      {lang === 'ur' ? 'وصول کنندہ:' : 'By:'} {receiptInvoice.actor || '—'}
+                      {receiptInvoice.deviceName ? ` · ${receiptInvoice.deviceName}` : ''}
+                    </div>
+                  </div>
+                  <div style={{textAlign: lang === 'ur' ? 'left' : 'right', fontFamily: 'monospace'}}>
+                    <div style={{fontSize: '9px', color: '#64748b', fontWeight: 700}}>
+                      {lang === 'ur' ? 'تاریخ' : 'DATE'}
+                    </div>
+                    <div style={{fontWeight: 700, color: '#0f172a'}}>{receiptInvoice.date}</div>
+                  </div>
+                </div>
+
+                {/* Sharp Bordered Items Grid */}
+                <table style={{width: '100%', borderCollapse: 'collapse', marginTop: '10px', fontSize: '11px', color: '#0f172a'}}>
+                  <thead>
+                    <tr style={{backgroundColor: '#0f172a', color: '#ffffff'}}>
+                      <th style={{padding: '5px 6px', border: '1px solid #0f172a', textAlign: lang === 'ur' ? 'right' : 'left'}}>
+                        {lang === 'ur' ? 'آئٹم / تفصیل' : 'Item'}
+                      </th>
+                      <th style={{padding: '5px 4px', border: '1px solid #0f172a', textAlign: 'center', width: '42px'}}>
+                        {lang === 'ur' ? 'تعداد' : 'Qty'}
+                      </th>
+                      <th style={{padding: '5px 6px', border: '1px solid #0f172a', textAlign: lang === 'ur' ? 'left' : 'right', width: '78px'}}>
+                        {lang === 'ur' ? 'رقم' : 'Amount'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {receiptInvoice.items.map((it, idx) => (
+                      <tr key={idx} style={{backgroundColor: idx % 2 === 0 ? '#ffffff' : '#f8fafc'}}>
+                        <td style={{padding: '5px 6px', border: '1px solid #cbd5e1', fontWeight: 600}}>
+                          {it.name}
+                          <div style={{fontSize: '9px', color: '#64748b', fontWeight: 400, fontFamily: 'monospace'}}>
+                            @ {formatMoney(it.unitPrice, cur)}
+                          </div>
+                        </td>
+                        <td style={{padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'center', fontFamily: 'monospace', fontWeight: 700}}>
+                          {it.qty}
+                        </td>
+                        <td style={{padding: '5px 6px', border: '1px solid #cbd5e1', textAlign: lang === 'ur' ? 'left' : 'right', fontFamily: 'monospace', fontWeight: 700}}>
+                          {formatMoney(it.lineTotal, cur)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                {/* Totals / Payment Summary Box */}
+                <div
+                  style={{
+                    marginTop: '8px',
+                    border: '1.5px solid #0f172a',
+                    borderRadius: '4px',
+                    overflow: 'hidden',
+                    fontSize: '11px',
+                  }}
+                >
+                  {receiptInvoice.discount > 0 && (
+                    <div style={{display: 'flex', justifyContent: 'space-between', padding: '4px 8px', borderBottom: '1px solid #e2e8f0'}}>
+                      <span>{lang === 'ur' ? 'رعایت' : 'Discount'}</span>
+                      <span style={{fontFamily: 'monospace'}}>-{formatMoney(receiptInvoice.discount, cur)}</span>
+                    </div>
+                  )}
+                  {receiptInvoice.taxEnabled && receiptInvoice.taxAmount > 0 && (
+                    <div style={{display: 'flex', justifyContent: 'space-between', padding: '4px 8px', borderBottom: '1px solid #e2e8f0'}}>
+                      <span>{lang === 'ur' ? `ٹیکس (${receiptInvoice.taxRate}%)` : `Tax (${receiptInvoice.taxRate}%)`}</span>
+                      <span style={{fontFamily: 'monospace'}}>{formatMoney(receiptInvoice.taxAmount, cur)}</span>
+                    </div>
+                  )}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      padding: '6px 8px',
+                      backgroundColor: '#0f766e',
+                      color: '#ffffff',
+                      fontWeight: 800,
+                      fontSize: '13px',
+                    }}
+                  >
+                    <span>{lang === 'ur' ? 'کل قابل ادائیگی' : 'TOTAL AMOUNT'}</span>
+                    <span style={{fontFamily: 'monospace'}}>{formatMoney(receiptInvoice.total, cur)}</span>
+                  </div>
+                  <div style={{display: 'flex', justifyContent: 'space-between', padding: '4px 8px', borderBottom: '1px solid #e2e8f0', backgroundColor: '#ffffff'}}>
+                    <span>{lang === 'ur' ? 'نقد ادائیگی' : 'Cash Paid'}</span>
+                    <span style={{fontFamily: 'monospace', fontWeight: 700, color: '#047857'}}>{formatMoney(receiptInvoice.paidCash, cur)}</span>
+                  </div>
+                  <div style={{display: 'flex', justifyContent: 'space-between', padding: '4px 8px', borderBottom: '1px solid #e2e8f0', backgroundColor: '#ffffff'}}>
+                    <span>{lang === 'ur' ? 'بینک ادائیگی' : 'Bank Paid'}</span>
+                    <span style={{fontFamily: 'monospace', fontWeight: 700, color: '#047857'}}>{formatMoney(receiptInvoice.paidBank, cur)}</span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      padding: '5px 8px',
+                      backgroundColor: receiptInvoice.udharAmount > 0 ? '#fff1f2' : '#f8fafc',
+                      color: receiptInvoice.udharAmount > 0 ? '#be123c' : '#334155',
+                      fontWeight: 800,
+                    }}
+                  >
+                    <span>{lang === 'ur' ? 'بقایا ادھار' : 'Udhar Balance'}</span>
+                    <span style={{fontFamily: 'monospace'}}>{formatMoney(receiptInvoice.udharAmount, cur)}</span>
+                  </div>
+                </div>
+
+                {receiptInvoice.note && (
+                  <p style={{marginTop: '8px', padding: '5px 8px', border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', fontSize: '10px', color: '#334155'}}>
+                    <strong>{lang === 'ur' ? 'نوٹ:' : 'Note:'}</strong> {receiptInvoice.note}
+                  </p>
+                )}
+
+                {/* Signatures */}
+                {(() => {
+                  const sigStaff = data.staff.find((s) => s.name === receiptInvoice.actor) || activeStaff;
+                  const hasSig = sigStaff?.signatureDataUrl?.startsWith('data:image/');
+                  return (
+                    <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '16px', marginTop: '14px', fontSize: '9.5px', color: '#475569'}}>
+                      <div style={{flex: 1, textAlign: 'center'}}>
+                        <div style={{height: '24px'}} />
+                        <div style={{borderTop: '1px solid #334155', paddingTop: '3px'}}>
+                          {lang === 'ur' ? 'دستخط گاہک' : 'Customer Sign'}
+                        </div>
+                      </div>
+                      <div style={{flex: 1, textAlign: 'center'}}>
+                        <div style={{minHeight: '24px', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', paddingBottom: '2px'}}>
+                          {hasSig && (
+                            <img
+                              src={sigStaff.signatureDataUrl}
+                              alt={sigStaff.name}
+                              style={{maxHeight: '42px', maxWidth: '140px', objectFit: 'contain', display: 'block'}}
+                            />
+                          )}
+                        </div>
+                        <div style={{borderTop: '1px solid #0f172a', paddingTop: '3px', fontWeight: 700, color: '#0f172a'}}>
+                          {lang === 'ur' ? 'دستخط و مہر دکان' : 'Authorized Sign'}
+                        </div>
+                        {sigStaff?.name && (
+                          <div style={{fontSize: '8.5px', color: '#475569', marginTop: '1px'}}>{sigStaff.name}</div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Barcode */}
+                <div style={{display: 'flex', justifyContent: 'center', marginTop: '10px'}}>
+                  <BarcodeSvg value={receiptInvoice.number} height={26} fontSize={9} />
+                </div>
+
+                {activeBusiness.invoiceFooter && (
+                  <p style={{textAlign: 'center', fontSize: '10px', marginTop: '6px', color: '#334155', fontWeight: 600}}>
+                    {activeBusiness.invoiceFooter}
+                  </p>
+                )}
+              </div>
+
+              {/* Permanent IPKbizpro Footer Bar */}
+              <div
+                style={{
+                  backgroundColor: '#f1f5f9',
+                  borderTop: '1.5px solid #0f172a',
+                  padding: '5px 12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  fontSize: '9px',
+                  color: '#475569',
+                }}
+              >
+                <div style={{display: 'flex', alignItems: 'center', gap: '5px'}}>
+                  <img
+                    src={APP_BRAND.logoUrl}
+                    alt={APP_BRAND.name}
+                    style={{width: '15px', height: '15px', borderRadius: '3px', objectFit: 'contain'}}
+                  />
+                  <span>
+                    {lang === 'ur' ? 'تیار کردہ:' : 'Powered by'}{' '}
+                    <strong style={{color: '#0f172a'}}>{APP_BRAND.name}</strong>
+                  </span>
+                </div>
+                <span style={{fontFamily: 'monospace'}}>{receiptInvoice.date}</span>
+              </div>
             </div>
           </div>
         </div>

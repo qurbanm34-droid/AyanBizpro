@@ -25,6 +25,7 @@ export interface JsonDiagnosticReport {
   arrays: {key: string; count: number; sampleKeys: string[]}[];
   roznamchaMatchedKeys: string[];
   expenseMatchedKeys: string[];
+  diaryMatchedKeys: string[];
 }
 
 export interface ParsedBackupResult {
@@ -38,7 +39,8 @@ export interface ParsedBackupResult {
 }
 
 function normalizeKey(k: string): string {
-  return k.toLowerCase().replace(/[^a-z0-9]/g, '');
+  // Preserve ASCII alphanumeric AND Urdu/Arabic script so keys like "روزنامچہ", "ڈائری", "اخراجات" match cleanly
+  return k.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/g, '');
 }
 
 function tryParseJsonString(val: unknown): unknown {
@@ -70,8 +72,8 @@ function asArray(rawVal: unknown): Record<string, unknown>[] {
         };
       });
     }
-    // Map with mixed primitive metadata (e.g., { version: 1, "2026-01-10": { ... } })
-    if (objEntries.length > 0 && objEntries.some(([k]) => /^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(k) || /^\d{1,2}[-/]\d{1,2}[-/]\d{4}/.test(k))) {
+    // Map with mixed primitive metadata (e.g., { version: 1, "2026-01-10": { ... }, "2026_01_11": { ... } })
+    if (objEntries.length > 0 && objEntries.some(([k]) => /^\d{4}[-/_]\d{1,2}[-/_]\d{1,2}/.test(k) || /^\d{1,2}[-/_]\d{1,2}[-/_]\d{4}/.test(k))) {
       return objEntries.map(([k, v]) => {
         const obj = v as Record<string, unknown>;
         return {
@@ -80,6 +82,10 @@ function asArray(rawVal: unknown): Record<string, unknown>[] {
           ...obj,
         };
       });
+    }
+    // Single record object (e.g. { roznamcha: { date: "2026-04-10", opening: 500, ending: 1200 } })
+    if (entries.length > 0 && objEntries.length === 0) {
+      return [val as Record<string, unknown>];
     }
   }
   return [];
@@ -297,35 +303,42 @@ function collectMatchingArrays(obj: Record<string, unknown>, keyAliases: string[
 const ROZNAMCHA_KEYS = [
   'roznamcha', 'roznamchas', 'roznamchaEntries', 'roznamchaEntry', 'roznamchaList',
   'roznamchaData', 'roznamchaDays', 'roznamchaDay', 'roznamchaRecords', 'roznamchaRecord',
-  'roznamchaHistory', 'roznamchaLogs', 'dailyRoznamcha', 'rozNamcha', 'roz',
-  'cashbook', 'cashbooks', 'cashbookEntries', 'cashbookEntry', 'cashbookList',
+  'roznamchaHistory', 'roznamchaLogs', 'roznamchaJson', 'roznamchaTable', 'roznamchaEntity',
+  'roznamchaEntities', 'roznamchaItems', 'roznamchaRows', 'roznamchaSummary', 'roznamchaSummaries',
+  'rozNamcha', 'rozNamchaList', 'rozNamchaJson', 'roz_namcha', 'roz_namcha_entries',
+  'dailyRoznamcha', 'dailyRoznamchaJson', 'daily_roznamcha', 'roz', 'rozRecords', 'rozDays', 'rozEntries',
+  'cashbook', 'cashbooks', 'cash_book', 'cashbookEntries', 'cashbookEntry', 'cashbookList', 'cashbookJson',
   'cashbookData', 'cashbookDays', 'cashbookDay', 'cashbookRecords', 'cashbookRecord',
   'cashbookHistory', 'cashbookLogs', 'dailyCashbook', 'dailyCashbooks', 'dailyCashbookEntries',
   'dailyBook', 'dailyBooks', 'dailyBookEntries', 'daybook', 'daybooks', 'daybookEntries',
-  'dailyCash', 'dailyCashEntries', 'dailyCashRecords', 'dailyCashLogs',
-  'dailyClosing', 'dailyClosings', 'dailyClosingRecords',
-  'dailySale', 'dailySales', 'dailySummary', 'dailySummaries',
-  'dailyRecord', 'dailyRecords', 'dailyReport', 'dailyReports',
-  'dailyHistory', 'dailyLog', 'dailyLogs', 'dailyRegister', 'dailyTotals',
+  'dailyCash', 'dailyCashEntries', 'dailyCashRecords', 'dailyCashLogs', 'dailyCashReport',
+  'dailyClosing', 'dailyClosings', 'daily_closings', 'dailyClosingRecords', 'shopClosing', 'closings', 'closingBalance',
+  'dailySale', 'dailySales', 'daily_sales', 'dailySummary', 'dailySummaries', 'daily_summary', 'daySummary', 'summaries', 'summary',
+  'dailyRecord', 'dailyRecords', 'dailyReport', 'dailyReports', 'daily_reports',
+  'dailyHistory', 'dailyLog', 'dailyLogs', 'dailyRegister', 'dailyTotals', 'dailyEntries', 'dailyAccount', 'dailyHisab', 'dailyLedger', 'daily',
   'dailySheet', 'dailySheets', 'cashRegister', 'cashRegisterEntries',
   'cashLog', 'cashLogs', 'cashHistory', 'cashRecords', 'cashSummary', 'cashClosing',
   'closingHistory', 'closingRecords', 'dayClosings', 'daySummaries',
-  'galla', 'gallaHistory', 'gallaRecords', 'gallaEntries',
+  'galla', 'gallaHistory', 'gallaRecords', 'gallaEntries', 'hisab',
   'shiftLogs', 'shiftRecords', 'shifts',
+  // Urdu script keys
+  'روزنامچہ', 'روزنامچه', 'روزنامچے', 'یومیہ', 'یومیہ حساب', 'کیش بک', 'گلہ',
 ];
 
 const NESTED_ARRAY_CONTAINERS = [
-  'entries', 'items', 'records', 'rows', 'list', 'data', 'days', 'history', 'logs', 'values', 'docs',
+  'entries', 'items', 'records', 'rows', 'list', 'data', 'days', 'history', 'logs', 'values', 'docs', 'entities', 'results',
 ];
 
 function looksLikeRoznamchaRecord(r: Record<string, unknown>): boolean {
   const keys = Object.keys(r).map(normalizeKey);
   const scoreKeys = new Set([
     'openingbalance', 'endingbalance', 'opening', 'closing', 'starting', 'ending',
+    'startingbalance', 'closingbalance', 'startbalance', 'endbalance', 'startcash', 'endcash',
     'pocketmorning', 'pocketnight', 'cashtobank', 'otheroutflow', 'shopexpenses',
-    'extraexpenses', 'calculatedsale', 'calcsale', 'totalsale', 'dailysale',
+    'extraexpenses', 'calculatedsale', 'calcsale', 'totalsale', 'dailysale', 'todaysale', 'daysale',
     'morningcash', 'nightcash', 'gallastart', 'gallaend', 'cashinhand', 'openingcash', 'closingcash',
-    'totaloutflow', 'shopexpense', 'extraexpense', 'kharcha',
+    'totaloutflow', 'shopexpense', 'extraexpense', 'kharcha', 'cashout', 'cashin',
+    'bankdeposit', 'deposited', 'subah', 'raat', 'jaibmorning', 'jaibnight',
   ]);
   return keys.some((k) => scoreKeys.has(k));
 }
@@ -388,8 +401,18 @@ function collectRoznamchaRecords(
   };
 
   const scan = (node: Record<string, unknown>, depth: number, prefix: string) => {
-    if (!node || typeof node !== 'object' || visitedObjects.has(node) || depth > 3) return;
+    if (!node || typeof node !== 'object' || visitedObjects.has(node) || depth > 5) return;
     visitedObjects.add(node);
+
+    // Support SQLite/Room table wrapper shape: { table: "roznamcha", rows: [...] } or { name: "cashbook", data: [...] }
+    const tblName = normalizeKey(String(node.name ?? node.table ?? node.tableName ?? node.entity ?? ''));
+    if (tblName && wanted.has(tblName)) {
+      for (const ck of ['rows', 'data', 'records', 'items', 'entries', 'values', 'list']) {
+        if (node[ck] !== undefined) {
+          extractFromMatchedValue(node[ck], `${prefix || tblName}.${ck}`);
+        }
+      }
+    }
 
     for (const [k, v] of Object.entries(node)) {
       const nk = normalizeKey(k);
@@ -398,20 +421,30 @@ function collectRoznamchaRecords(
         extractFromMatchedValue(v, path);
         continue;
       }
-      // Recurse into nested objects (skip unrelated known large arrays)
-      if (depth < 3 && v && typeof v === 'object' && !Array.isArray(v)) {
+      const decoded = tryParseJsonString(v);
+      // Recurse into nested objects (including stringified JSON wrappers like sharedPrefs/backupJson)
+      if (depth < 5 && decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
         const skip = new Set(['products', 'parties', 'invoices', 'purchases', 'ledgerentries', 'expenses', 'diary', 'auditlogs', 'trash', 'settings', 'businesses']);
         if (!skip.has(nk)) {
-          scan(v as Record<string, unknown>, depth + 1, path);
+          scan(decoded as Record<string, unknown>, depth + 1, path);
         }
-      } else if (depth === 0 && Array.isArray(v) && v.length > 0) {
-        // Fallback: detect unnamed cashbook table inside generic arrays (only if majority look like Roznamcha rows)
+      } else if (Array.isArray(decoded) && decoded.length > 0) {
         const skip = new Set(['products', 'items', 'stock', 'parties', 'customers', 'suppliers', 'invoices', 'sales', 'bills', 'purchases', 'ledger', 'ledgerentries', 'khata', 'expenses', 'diary', 'notes', 'staff', 'users', 'accounts', 'trash', 'auditlogs']);
-        if (!skip.has(nk)) {
-          const objs = v.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) as Record<string, unknown>[];
-          if (objs.length > 0 && objs.filter(looksLikeRoznamchaRecord).length >= Math.ceil(objs.length * 0.6)) {
-            pushUnique(objs, path);
-          }
+        const objs = decoded.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) as Record<string, unknown>[];
+        if (objs.length === 0) continue;
+
+        // Check if array contains Room table descriptor objects
+        if (objs.some((o) => {
+          const tn = normalizeKey(String(o.name ?? o.table ?? o.tableName ?? o.entity ?? ''));
+          return Boolean(tn && wanted.has(tn));
+        })) {
+          objs.forEach((o, idx) => scan(o, depth + 1, `${path}[${idx}]`));
+          continue;
+        }
+
+        // Heuristic fallback at any depth: detect unnamed Roznamcha table if rows clearly carry Roznamcha fields
+        if (!skip.has(nk) && objs.filter(looksLikeRoznamchaRecord).length >= Math.max(1, Math.ceil(objs.length * 0.5))) {
+          pushUnique(objs, path);
         }
       }
     }
@@ -647,6 +680,8 @@ const EXPENSE_KEYS = [
   'masham', 'mashamExpenses', 'foodExpenses', 'kitchenExpenses', 'khanaExpenses',
   'expensesJson', 'expenseJson', 'kharchaJson', 'akhrajaatJson', 'akhrajatJson',
   'spendings', 'spending', 'spends', 'outflows',
+  // Urdu script keys
+  'اخراجات', 'خرچہ', 'خرچے', 'مشام', 'کھانا',
 ];
 
 function collectExpenseRecords(
@@ -714,10 +749,100 @@ function collectExpenseRecords(
   return {records: results, matchedKeys: Array.from(matchedKeys)};
 }
 
+const DIARY_KEYS = [
+  'diary', 'diaries', 'diaryNotes', 'diaryNote', 'diaryEntries', 'diaryEntry',
+  'diaryList', 'diaryData', 'diaryRecords', 'diaryHistory', 'diaryLogs', 'diaryJson',
+  'dailyDiary', 'personalDiary', 'shopDiary', 'workDiary', 'businessDiary',
+  'notes', 'note', 'noteList', 'notesList', 'notesData', 'notesJson', 'dailyNotes',
+  'reminders', 'reminder', 'reminderList', 'remindersList', 'remindersJson',
+  'memos', 'memo', 'memoList', 'journal', 'journals', 'journalEntries',
+  'yaddasht', 'yadDasht', 'yaddashtList', 'waqiat', 'tasks', 'todos', 'todoList',
+  // Urdu script keys
+  'ڈائری', 'یادداشت', 'نوٹس', 'روزانہ نوٹس',
+];
+
+function collectDiaryRecords(
+  root: Record<string, unknown>,
+  extraRoot?: Record<string, unknown>,
+): {records: Record<string, unknown>[]; matchedKeys: string[]} {
+  const wanted = new Set(DIARY_KEYS.map(normalizeKey));
+  const containerKeys = new Set(NESTED_ARRAY_CONTAINERS.map(normalizeKey));
+  const matchedKeys = new Set<string>();
+  const visited = new WeakSet<object>();
+  const results: Record<string, unknown>[] = [];
+  const seenSig = new Set<string>();
+
+  const pushUnique = (items: Record<string, unknown>[], label: string) => {
+    let added = 0;
+    for (const it of items) {
+      let sig = '';
+      try { sig = JSON.stringify(it); } catch { /* ignore */ }
+      if (sig && seenSig.has(sig)) continue;
+      if (sig) seenSig.add(sig);
+      results.push(it);
+      added += 1;
+    }
+    if (added > 0) matchedKeys.add(label);
+  };
+
+  const scan = (node: Record<string, unknown>, depth: number, prefix: string) => {
+    if (!node || typeof node !== 'object' || visited.has(node) || depth > 4) return;
+    visited.add(node);
+    for (const [k, v] of Object.entries(node)) {
+      const nk = normalizeKey(k);
+      const path = prefix ? `${prefix}.${k}` : k;
+      if (wanted.has(nk)) {
+        const parsedVal = tryParseJsonString(v);
+        if (Array.isArray(parsedVal)) {
+          // Support arrays of plain strings OR note objects
+          const objs: Record<string, unknown>[] = [];
+          parsedVal.forEach((x, idx) => {
+            if (x && typeof x === 'object' && !Array.isArray(x)) {
+              objs.push(x as Record<string, unknown>);
+            } else if (typeof x === 'string' && x.trim()) {
+              objs.push({id: `dry_str_${nk}_${idx}`, title: x.trim().slice(0, 48), body: x.trim()});
+            }
+          });
+          pushUnique(objs, path);
+        } else if (parsedVal && typeof parsedVal === 'object') {
+          const obj = parsedVal as Record<string, unknown>;
+          let found = false;
+          for (const [ck, cv] of Object.entries(obj)) {
+            if (containerKeys.has(normalizeKey(ck))) {
+              const inner = asArray(cv);
+              if (inner.length > 0) {
+                pushUnique(inner, `${path}.${ck}`);
+                found = true;
+              }
+            }
+          }
+          if (!found) {
+            const mapped = asArray(obj);
+            if (mapped.length > 0) pushUnique(mapped, path);
+          }
+        } else if (typeof parsedVal === 'string' && parsedVal.trim().length > 0 && nk !== 'note' && nk !== 'memo') {
+          pushUnique([{id: `dry_txt_${nk}`, title: k, body: parsedVal.trim()}], path);
+        }
+        continue;
+      }
+      const decoded = tryParseJsonString(v);
+      if (depth < 4 && decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
+        const skip = new Set(['products', 'parties', 'invoices', 'purchases', 'ledgerentries', 'expenses', 'roznamcha', 'auditlogs', 'trash', 'settings', 'businesses']);
+        if (!skip.has(nk)) scan(decoded as Record<string, unknown>, depth + 1, path);
+      }
+    }
+  };
+
+  scan(root, 0, '');
+  if (extraRoot && extraRoot !== root) scan(extraRoot, 0, '');
+  return {records: results, matchedKeys: Array.from(matchedKeys)};
+}
+
 function buildJsonDiagnostics(
   rawParsed: Record<string, unknown>,
   roznamchaMatchedKeys: string[],
   expenseMatchedKeys: string[],
+  diaryMatchedKeys: string[] = [],
 ): JsonDiagnosticReport {
   const arrays: {key: string; count: number; sampleKeys: string[]}[] = [];
   const visited = new WeakSet<object>();
@@ -747,6 +872,7 @@ function buildJsonDiagnostics(
     arrays: arrays.slice(0, 20),
     roznamchaMatchedKeys,
     expenseMatchedKeys,
+    diaryMatchedKeys,
   };
 }
 
@@ -879,20 +1005,32 @@ function normalizeRoznamcha(r: Record<string, unknown>, businessId: string): {da
     'currentCash', 'cashInHand', 'handCash', 'drawerCash', 'cf', 'carriedForward',
   ]);
   const pocketMorningRaw = pickNum(r, [
-    'pocketMorning', 'morningPocket', 'jaibMorning', 'pocketStart', 'pocketIn', 'ownerPocketMorning', 'personalMorning',
+    'pocketMorning', 'pocketAtMorning', 'packetAtMorning', 'packetMorning',
+    'morningPocket', 'morningPacket', 'jaibMorning', 'pocketStart', 'pocketIn',
+    'ownerPocketMorning', 'personalMorning', 'openingPocket', 'startPocket',
   ]);
   const pocketNightRaw = pickNum(r, [
-    'pocketNight', 'nightPocket', 'jaibNight', 'pocketEnd', 'pocketOut', 'pocket',
-    'ownerPocket', 'ownerPocketNight', 'personalNight', 'homeCash', 'drawing', 'drawings', 'withdrawal', 'withdrawals', 'cashDrawn', 'cashWithdrawn',
+    'pocketNight', 'pocketAtNight', 'packetAtNight', 'packetNight',
+    'nightPocket', 'nightPacket', 'jaibNight', 'pocketEnd', 'pocketOut', 'pocket',
+    'ownerPocket', 'ownerPocketNight', 'personalNight', 'homeCash', 'drawing', 'drawings',
+    'withdrawal', 'withdrawals', 'cashDrawn', 'cashWithdrawn', 'closingPocket', 'endPocket',
   ]);
   const cashToBankRaw = pickNum(r, [
     'cashToBank', 'bankDeposit', 'deposited', 'toBank', 'bank',
     'depositToBank', 'bankTransfer', 'cashDeposited', 'bankAmount', 'onlineDeposit', 'depositedCash',
   ]);
+  const supplierPaidRaw = pickNum(r, [
+    'supplierPaid', 'supplier', 'supplierPayment', 'suppliersPaid', 'paidToSupplier',
+    'supplierAmount', 'supplier_amount', 'dealerPaid', 'vendorPaid', 'suppliersTotal',
+  ]);
+  const easypaisaRaw = pickNum(r, [
+    'easypaisa', 'easyPaisa', 'easy_paisa', 'ep', 'jazzcash', 'jazzCash',
+    'digitalWallet', 'onlinePayment', 'onlineCash', 'wallet', 'mobileWallet',
+  ]);
   const otherOutflowRaw = pickNum(r, [
-    'otherOutflow', 'outflow', 'cashOut', 'supplierPaid', 'otherPaid', 'paidOut',
+    'otherOutflow', 'outflow', 'cashOut', 'otherPaid', 'paidOut',
     'payments', 'totalOutflow', 'totalCashOut', 'cashPaid', 'otherPayment', 'otherPayments',
-    'outgoing', 'outAmount', 'supplierPayment', 'vendorPaid', 'payout', 'payouts',
+    'outgoing', 'outAmount', 'payout', 'payouts',
   ]);
   const shopExpensesRaw = pickNum(r, [
     'shopExpenses', 'shopExpense', 'shopExp', 'expenses', 'expense',
@@ -904,11 +1042,61 @@ function normalizeRoznamcha(r: Record<string, unknown>, businessId: string): {da
     'salary', 'salaries', 'personalExpense', 'personalExpenses', 'homeExpense', 'homeExpenses',
     'otherExpense', 'otherExpenses', 'staffSalary', 'tankhwah', 'extraKharcha',
   ]);
-  const explicitSale = pickNum(r, [
-    'calculatedSale', 'calcSale', 'sale', 'totalSale', 'totalSales', 'dailySale',
-    'dailySales', 'netSale', 'netSales', 'sales', 'cashSale', 'cashSales',
-    'todaySale', 'daySale', 'grossSale', 'grossSales', 'revenue', 'turnover', 'totalIncome', 'income',
+  const explicitDiffRaw = pickNum(r, [
+    'difference', 'defference', 'diff', 'netDiff', 'cashDiff', 'pocketDiff', 'pocketDifference',
   ]);
+  const explicitSale = pickNum(r, [
+    'calculatedSale', 'calcSale', 'shopSale', 'shopSell', 'shop_sale', 'shop_sell',
+    'sale', 'totalSale', 'totalSales', 'dailySale', 'dailySales', 'netSale', 'netSales',
+    'sales', 'cashSale', 'cashSales', 'todaySale', 'daySale', 'grossSale', 'grossSales',
+    'revenue', 'turnover', 'totalIncome', 'income',
+  ]);
+
+  // Extract structured supplier payments list if present
+  const rawSupList = pickField(r, ['supplierPayments', 'suppliers', 'supplierList', 'vendorPayments']);
+  const supplierPayments: {id: string; name: string; amount: number; note?: string}[] = [];
+  if (Array.isArray(rawSupList)) {
+    rawSupList.forEach((sp, i) => {
+      if (sp && typeof sp === 'object' && !Array.isArray(sp)) {
+        const rec = sp as Record<string, unknown>;
+        const sName = pickStr(rec, ['name', 'supplierName', 'supplier', 'vendor', 'partyName', 'title']);
+        const sAmt = pickNum(rec, ['amount', 'paid', 'value', 'amt']) ?? 0;
+        if (sName || sAmt > 0) {
+          supplierPayments.push({
+            id: pickStr(rec, ['id']) || `sup_${i}_${Date.now()}`,
+            name: sName || 'Supplier',
+            amount: Math.abs(sAmt),
+            note: pickStr(rec, ['note', 'details', 'remarks']) || undefined,
+          });
+        }
+      }
+    });
+  }
+  const supListTotal = supplierPayments.reduce((s, x) => s + x.amount, 0);
+
+  const itemsSummaryRaw = pickStr(r, [
+    'itemsSummary', 'itemsSupplier', 'items_supplier', 'itemNames', 'itemsList', 'supplierName', 'supplierNames',
+  ]);
+  const rawItemsField = pickField(r, ['items', 'expenseItems', 'dailyItems', 'kharchaItems']);
+  const itemNamesFromArr = Array.isArray(rawItemsField)
+    ? rawItemsField
+        .map((it) => {
+          if (typeof it === 'string') return it.trim();
+          if (it && typeof it === 'object') {
+            const rec = it as Record<string, unknown>;
+            return pickStr(rec, ['name', 'title', 'item', 'itemName', 'description']);
+          }
+          return '';
+        })
+        .filter(Boolean)
+    : [];
+  const itemsSummary = [
+    itemsSummaryRaw,
+    itemNamesFromArr.join(', '),
+    supplierPayments.map((s) => s.name).filter(Boolean).join(', '),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   const txCashIn = pickNum(r, ['cashIn', 'inflow', 'inAmount', 'received', 'jama', 'credit', 'receipt']);
   const txAmount = pickNum(r, ['amount', 'value', 'amt']);
@@ -921,21 +1109,32 @@ function normalizeRoznamcha(r: Record<string, unknown>, businessId: string): {da
     pocketMorningRaw !== null ||
     pocketNightRaw !== null ||
     cashToBankRaw !== null ||
+    supplierPaidRaw !== null ||
+    easypaisaRaw !== null ||
     shopExpensesRaw !== null ||
-    extraExpensesRaw !== null;
+    extraExpensesRaw !== null ||
+    explicitDiffRaw !== null;
 
   const isTxStyle = !hasSummaryFields && (txCashIn !== null || txAmount !== null || otherOutflowRaw !== null);
 
   let opening = openingRaw ?? 0;
   let ending = endingRaw ?? 0;
-  let pocketMorning = pocketMorningRaw ?? 0;
-  let pocketNight = pocketNightRaw ?? 0;
-  let cashToBank = cashToBankRaw ?? 0;
+  const pocketMorning = pocketMorningRaw ?? opening;
+  const pocketNight = pocketNightRaw ?? ending;
+  if (opening === 0 && pocketMorning > 0) opening = pocketMorning;
+  if (ending === 0 && pocketNight > 0) ending = pocketNight;
+
+  const cashToBank = cashToBankRaw ?? 0;
   let otherOutflow = otherOutflowRaw ?? 0;
-  let shopExpenses = shopExpensesRaw ?? 0;
-  let extraExpenses = extraExpensesRaw ?? 0;
+  const shopExpenses = shopExpensesRaw ?? 0;
+  const extraExpenses = extraExpensesRaw ?? 0;
+  const supplierPaid = supplierPaidRaw !== null ? Math.abs(supplierPaidRaw) : supListTotal;
+  const easypaisa = easypaisaRaw ?? 0;
+  const difference =
+    explicitDiffRaw !== null ? explicitDiffRaw : Math.round((pocketNight - pocketMorning) * 100) / 100;
 
   let calculatedSale = 0;
+  let totalOutflow = 0;
   if (isTxStyle) {
     const isOut =
       txType.includes('out') ||
@@ -950,14 +1149,15 @@ function normalizeRoznamcha(r: Record<string, unknown>, businessId: string): {da
       if (isOut || txAmount < 0) otherOutflow += Math.abs(txAmount);
       else calculatedSale += Math.abs(txAmount);
     }
-    ending = Math.round((opening + calculatedSale - otherOutflow - shopExpenses - extraExpenses - cashToBank - pocketNight) * 100) / 100;
+    totalOutflow = Math.round((shopExpenses + supplierPaid + extraExpenses + cashToBank + otherOutflow) * 100) / 100;
+    ending = Math.round((opening + calculatedSale - totalOutflow) * 100) / 100;
   } else {
-    const totalOutflow = cashToBank + otherOutflow + shopExpenses + extraExpenses + pocketNight;
+    totalOutflow = Math.round((shopExpenses + supplierPaid + extraExpenses + cashToBank + otherOutflow) * 100) / 100;
     // Always honor the exact sale figure stored in the backup file when present!
     calculatedSale =
       explicitSale !== null
         ? explicitSale
-        : Math.round((ending - opening + totalOutflow - extraExpenses) * 100) / 100;
+        : Math.round((difference + shopExpenses + supplierPaid + cashToBank + otherOutflow + easypaisa) * 100) / 100;
   }
 
   const date = extractRoznamchaDate(r);
@@ -990,6 +1190,12 @@ function normalizeRoznamcha(r: Record<string, unknown>, businessId: string): {da
       otherOutflow: Number.isFinite(otherOutflow) ? otherOutflow : 0,
       shopExpenses: Number.isFinite(shopExpenses) ? shopExpenses : 0,
       extraExpenses: Number.isFinite(extraExpenses) ? extraExpenses : 0,
+      supplierPaid: Number.isFinite(supplierPaid) ? supplierPaid : 0,
+      supplierPayments,
+      easypaisa: Number.isFinite(easypaisa) ? easypaisa : 0,
+      difference: Number.isFinite(difference) ? difference : 0,
+      totalOutflow: Number.isFinite(totalOutflow) ? totalOutflow : 0,
+      itemsSummary,
       note: combinedNote,
       calculatedSale: Number.isFinite(calculatedSale) ? calculatedSale : 0,
       actor: pickStr(r, ['actor', 'user', 'username', 'userName', 'createdBy', 'savedBy', 'staffName']) || undefined,
@@ -1084,50 +1290,103 @@ function normalizeFullBundle(
     }
   }
 
-  // Always scan & normalize Roznamcha / Cashbook (including alternate Kotlin field names)
+  // Always scan & normalize Roznamcha (including alternate Kotlin field names)
   const {records: rozRecords, matchedKeys} = collectRoznamchaRecords(rawBundle, extraRoot);
   if (rozRecords.length > 0) {
     const {days, aggregatedTxCount} = buildRoznamchaList(rozRecords, bizId);
     next.roznamcha = days;
     if (warnings && matchedKeys.some((k) => normalizeKey(k) !== 'roznamcha')) {
-      warnings.push(`Recovered ${days.length} cashbook/roznamcha day(s) from: ${matchedKeys.join(', ')}.`);
+      warnings.push(`Recovered ${days.length} Roznamcha day(s) from: ${matchedKeys.join(', ')}.`);
     }
     if (warnings && aggregatedTxCount > 0) {
-      warnings.push(`Aggregated ${aggregatedTxCount} transaction-style cashbook entries by date.`);
+      warnings.push(`Aggregated ${aggregatedTxCount} transaction-style Roznamcha entries by date.`);
     }
   } else if (next.roznamcha.length > 0) {
     const {days} = buildRoznamchaList(next.roznamcha as unknown as Record<string, unknown>[], bizId);
     next.roznamcha = days;
   }
 
+  // Always scan & normalize Diary (including alternate Kotlin field names)
+  const {records: diaryRecords, matchedKeys: dKeys} = collectDiaryRecords(rawBundle, extraRoot);
+  if (diaryRecords.length > 0) {
+    const dMap = new Map<string, DiaryNote>();
+    for (const d of next.diary) {
+      dMap.set(d.id, normalizeDiary(d as unknown as Record<string, unknown>, bizId));
+    }
+    for (const r of diaryRecords) {
+      const normalized = normalizeDiary(r, bizId);
+      dMap.set(normalized.id, normalized);
+    }
+    next.diary = Array.from(dMap.values()).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+    if (warnings && dKeys.some((k) => normalizeKey(k) !== 'diary')) {
+      warnings.push(`Recovered ${next.diary.length} Diary note(s) from: ${dKeys.join(', ')}.`);
+    }
+  } else if (next.diary.length > 0) {
+    next.diary = next.diary
+      .map((d) => normalizeDiary(d as unknown as Record<string, unknown>, bizId))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+  }
+
   return next;
+}
+
+const DIARY_DATE_KEYS = [
+  'date', 'dateStr', 'dateKey', 'entryDate', 'noteDate', 'diaryDate',
+  'day', '_mapKey', 'dateMillis', 'timeMillis', 'timestamp', 'createdAt', 'updatedAt', 'savedAt',
+];
+
+function extractDiaryDate(r: Record<string, unknown>): string {
+  const map = new Map<string, unknown>();
+  for (const [k, v] of Object.entries(r)) {
+    map.set(normalizeKey(k), v);
+  }
+  for (const key of DIARY_DATE_KEYS) {
+    const raw = map.get(normalizeKey(key));
+    if (hasValue(raw)) {
+      const parsed = tryNormalizeDate(raw);
+      if (parsed) return parsed;
+    }
+  }
+  return todayIso();
 }
 
 function normalizeDiary(r: Record<string, unknown>, businessId: string): DiaryNote {
   const now = new Date().toISOString();
-  const date = normalizeDate(pickField(r, ['date', 'entryDate', 'day', 'createdAt', 'timestamp']));
-  const baseBody = pickStr(r, ['body', 'text', 'content', 'note', 'notes', 'description', 'details', 'memo', 'message', 'entry', 'remarks']);
+  const date = extractDiaryDate(r);
+  const baseBody = pickStr(r, [
+    'body', 'text', 'content', 'note', 'notes', 'description', 'desc',
+    'details', 'detail', 'memo', 'message', 'entry', 'remarks', 'remark', 'summary', 'yaddasht',
+  ]);
   const amt = pickNum(r, ['amount', 'value', 'total', 'amt', 'cash', 'price', 'debit', 'credit']);
   const entryKind = pickStr(r, ['type', 'kind', 'category', 'status']);
+  const partyName = pickStr(r, ['partyName', 'customerName', 'supplierName']);
   const extras: string[] = [];
+  if (partyName) extras.push(`Party: ${partyName}`);
   if (amt !== null) extras.push(`Amount: ${amt}`);
   if (entryKind && !['note', 'diary', 'reminder'].includes(entryKind.toLowerCase())) {
     extras.push(`Type: ${entryKind}`);
   }
   const fullBody = [baseBody, extras.join(' · ')].filter(Boolean).join('\n');
 
-  const rawReminder = pickField(r, ['reminderDate', 'reminder', 'dueDate', 'remindAt']);
+  const rawReminder = pickField(r, ['reminderDate', 'reminder', 'dueDate', 'remindAt', 'reminderMillis']);
+  const parsedReminder = rawReminder !== undefined ? tryNormalizeDate(rawReminder) ?? undefined : undefined;
+  const rawCreated = pickField(r, ['createdAt', 'timestamp', 'dateMillis', 'savedAt']);
+  const createdAt =
+    typeof rawCreated === 'number' && Number.isFinite(rawCreated) && rawCreated >= 100000000
+      ? new Date(rawCreated > 1e12 ? rawCreated : rawCreated * 1000).toISOString()
+      : str(rawCreated, now);
+
   return {
-    id: pickStr(r, ['id', '_id', 'noteId']) || makeId('dry'),
+    id: pickStr(r, ['id', '_id', 'noteId', 'diaryId']) || makeId('dry'),
     businessId,
     date,
-    title: pickStr(r, ['title', 'heading', 'subject', 'partyName', 'name'], `Note ${date}`),
+    title: pickStr(r, ['title', 'heading', 'subject', 'partyName', 'name', 'label'], `Note ${date}`),
     body: fullBody,
-    voiceTranscript: pickStr(r, ['voiceTranscript', 'transcript', 'voice']) || undefined,
-    photoDataUrl: pickStr(r, ['photoDataUrl', 'photo', 'image', 'attachment']) || undefined,
-    reminderDate: rawReminder ? normalizeDate(rawReminder, '') || undefined : undefined,
-    completed: Boolean(r.completed || r.done || r.isDone),
-    createdAt: str(r.createdAt, now),
+    voiceTranscript: pickStr(r, ['voiceTranscript', 'transcript', 'voice', 'audioText']) || undefined,
+    photoDataUrl: pickStr(r, ['photoDataUrl', 'photo', 'image', 'attachment', 'imageUri']) || undefined,
+    reminderDate: parsedReminder,
+    completed: Boolean(r.completed || r.done || r.isDone || r.checked),
+    createdAt,
   };
 }
 
@@ -1187,21 +1446,29 @@ export function parseAnyBackupJson(
 
       const matchedRozAll: string[] = [];
       const matchedExpAll: string[] = [];
+      const matchedDiaryAll: string[] = [];
+
+      // Only avoid pulling sibling top-level arrays when ALL bundles already have their own data
+      const isBidirectionalExport = Boolean(parsed.app === 'IPKbizpro' && rawBundles);
 
       for (const [bId, bVal] of rawBundleEntries) {
         if (!bVal || typeof bVal !== 'object' || Array.isArray(bVal)) continue;
         const rawObj = bVal as Record<string, unknown>;
-        const {matchedKeys: rKeys, records: rRecs} = collectRoznamchaRecords(rawObj, rawBundleEntries.length === 1 ? parsed : undefined);
-        const {matchedKeys: eKeys, records: eRecs} = collectExpenseRecords(rawObj, rawBundleEntries.length === 1 ? parsed : undefined);
+        const bundleMissingRoz = !Array.isArray(rawObj.roznamcha) || rawObj.roznamcha.length === 0;
+        const bundleMissingDiary = !Array.isArray(rawObj.diary) || rawObj.diary.length === 0;
+        const bundleMissingExp = !Array.isArray(rawObj.expenses) || rawObj.expenses.length === 0;
+        const shouldRescueFromOuter =
+          rawBundleEntries.length === 1 && (!isBidirectionalExport || bundleMissingRoz || bundleMissingDiary || bundleMissingExp);
+        const extraSrc = shouldRescueFromOuter ? parsed : undefined;
+
+        const {matchedKeys: rKeys, records: rRecs} = collectRoznamchaRecords(rawObj, extraSrc);
+        const {matchedKeys: eKeys, records: eRecs} = collectExpenseRecords(rawObj, extraSrc);
+        const {matchedKeys: dKeys} = collectDiaryRecords(rawObj, extraSrc);
         matchedRozAll.push(...rKeys);
         matchedExpAll.push(...eKeys);
+        matchedDiaryAll.push(...dKeys);
 
-        const normalized = normalizeFullBundle(
-          rawObj,
-          bId,
-          rawBundleEntries.length === 1 ? parsed : undefined,
-          warnings,
-        );
+        const normalized = normalizeFullBundle(rawObj, bId, extraSrc, warnings);
         // Enrich/extract expenses from nested Roznamcha arrays & alternate expense keys
         const nestedFromRoz = extractNestedExpensesFromRoznamcha(rRecs, bId);
         const normalizedAltExp = eRecs.map((x) => normalizeExpense(x, bId));
@@ -1234,7 +1501,12 @@ export function parseAnyBackupJson(
         counts,
         totalRecords: total,
         warnings,
-        diagnostics: buildJsonDiagnostics(parsed, Array.from(new Set(matchedRozAll)), Array.from(new Set(matchedExpAll))),
+        diagnostics: buildJsonDiagnostics(
+          parsed,
+          Array.from(new Set(matchedRozAll)),
+          Array.from(new Set(matchedExpAll)),
+          Array.from(new Set(matchedDiaryAll)),
+        ),
       };
     }
   }
@@ -1500,20 +1772,14 @@ export function parseAnyBackupJson(
     warnings.push(`Extracted ${nestedRozExpenses.length} daily expense item(s) embedded inside Cashbook / Roznamcha.`);
   }
 
-  // Diary & Reminders
-  const diaryRaw = collectMatchingArrays(root, [
-    'diary',
-    'diaryNotes',
-    'diaryEntries',
-    'dailyDiary',
-    'personalDiary',
-    'notes',
-    'reminders',
-    'memos',
-  ]);
+  // Diary & Reminders (deep scan across root + outer parsed wrapper)
+  const {records: diaryRaw, matchedKeys: diaryMatchedKeys} = collectDiaryRecords(root, parsed);
   bundle.diary = diaryRaw
     .map((r) => normalizeDiary(r, bizId))
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+  if (bundle.diary.length > 0 && diaryMatchedKeys.some((k) => normalizeKey(k) !== 'diary')) {
+    warnings.push(`Mapped ${bundle.diary.length} Diary note(s) from "${diaryMatchedKeys.join(', ')}".`);
+  }
 
   // Remaining collections
   bundle.stockMovements = collectMatchingArrays(root, ['stockMovements', 'movements', 'stockLedger']) as unknown as StockMovement[];
@@ -1599,7 +1865,7 @@ export function parseAnyBackupJson(
     counts,
     totalRecords,
     warnings,
-    diagnostics: buildJsonDiagnostics(parsed, rozMatchedKeys, expenseMatchedKeys),
+    diagnostics: buildJsonDiagnostics(parsed, rozMatchedKeys, expenseMatchedKeys, diaryMatchedKeys),
   };
 }
 

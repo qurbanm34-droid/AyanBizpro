@@ -163,8 +163,8 @@ interface ERPContextValue {
   transferStockBetweenBusinesses: (productId: string, targetBusinessId: string, qty: number, note: string) => void;
   mergeCategories: (sourceCat: string, targetCat: string) => void;
   addCategory: (name: string) => void;
-  createRestockOrder: (order: Omit<RestockOrder, 'id' | 'businessId' | 'createdAt' | 'number'>) => void;
-  receiveRestockOrder: (orderId: string) => void;
+  createRestockOrder: (order: Omit<RestockOrder, 'id' | 'businessId' | 'createdAt' | 'number'>) => RestockOrder;
+  receiveRestockOrder: (orderId: string, adjustedItems?: {productId: string; received: boolean; receivedQty: number; unitCost: number}[]) => void;
   recordInvoice: (invoice: Omit<Invoice, 'id' | 'businessId' | 'createdAt' | 'actor' | 'deviceName' | 'number'>) => Invoice;
   recordPurchase: (purchase: Omit<Purchase, 'id' | 'businessId' | 'createdAt' | 'actor' | 'deviceName' | 'number'>) => void;
   upsertParty: (party: Omit<Party, 'id' | 'businessId' | 'createdAt' | 'updatedAt'> & {id?: string}) => Party;
@@ -181,6 +181,7 @@ interface ERPContextValue {
   upsertAccount: (acc: Omit<CashAccount, 'id' | 'businessId' | 'updatedAt'> & {id?: string}) => void;
   recordCashTransaction: (tx: Omit<CashTransaction, 'id' | 'businessId' | 'createdAt' | 'actor' | 'deviceName'>) => void;
   addExpense: (exp: Omit<Expense, 'id' | 'businessId' | 'createdAt' | 'actor' | 'deviceName'>) => void;
+  updateExpense: (id: string, patch: Partial<Omit<Expense, 'id' | 'businessId' | 'createdAt'>>) => void;
   saveRoznamchaDay: (day: Omit<RoznamchaDay, 'id' | 'businessId' | 'updatedAt' | 'calculatedSale'>) => void;
   upsertDiaryNote: (note: Omit<DiaryNote, 'id' | 'businessId' | 'createdAt'> & {id?: string}) => void;
   upsertStaff: (member: Omit<StaffMember, 'id' | 'businessId' | 'createdAt'> & {id?: string}) => void;
@@ -834,7 +835,7 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
   );
 
   const createRestockOrder = useCallback(
-    (order: Omit<RestockOrder, 'id' | 'businessId' | 'createdAt' | 'number'>) => {
+    (order: Omit<RestockOrder, 'id' | 'businessId' | 'createdAt' | 'number'>): RestockOrder => {
       const next: RestockOrder = {
         ...order,
         id: makeId('rst'),
@@ -844,30 +845,66 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
       };
       mutateBundle(activeBusiness.id, (b) => ({...b, restockOrders: [next, ...b.restockOrders]}));
       void syncRecordDoc(activeBusiness.id, 'restockOrders', next.id, next);
-      notify(`Created restock order ${next.number}`, 'success');
+      notify(
+        settings.language === 'ur'
+          ? `ریسٹاک آرڈر ${next.number} محفوظ ہو گیا`
+          : `Created restock order ${next.number}`,
+        'success',
+      );
+      return next;
     },
-    [activeBusiness.id, data.restockOrders.length, mutateBundle, syncRecordDoc, notify],
+    [activeBusiness.id, data.restockOrders.length, settings.language, mutateBundle, syncRecordDoc, notify],
   );
 
   const receiveRestockOrder = useCallback(
-    (orderId: string) => {
+    (
+      orderId: string,
+      adjustedItems?: {productId: string; received: boolean; receivedQty: number; unitCost: number}[],
+    ) => {
       const order = data.restockOrders.find((o) => o.id === orderId);
       if (!order || order.status === 'received') return;
-      for (const item of order.items) {
-        if (item.orderQty > 0) {
-          adjustProductStock(item.productId, item.orderQty, 'restock_receive', `Received via ${order.number}`, item.unitCost, order.number);
+
+      const updatedItems = order.items.map((item) => {
+        const adj = adjustedItems?.find((a) => a.productId === item.productId);
+        const received = adj ? adj.received : true;
+        const receivedQty = received ? Math.max(0, Number(adj ? adj.receivedQty : item.orderQty) || 0) : 0;
+        const unitCost = adj ? Math.max(0, Number(adj.unitCost) || 0) : item.unitCost;
+        if (received && receivedQty > 0) {
+          adjustProductStock(
+            item.productId,
+            receivedQty,
+            'restock_receive',
+            `Received via ${order.number} (Ordered ${item.orderQty}, Received ${receivedQty})`,
+            unitCost,
+            order.number,
+          );
         }
-      }
-      const updated: RestockOrder = {...order, status: 'received', receivedAt: new Date().toISOString()};
+        return {...item, unitCost, received, receivedQty};
+      });
+
+      const receivedCount = updatedItems.filter((i) => i.received && (i.receivedQty || 0) > 0).length;
+      const totalEstimated = updatedItems.reduce((s, i) => s + (i.receivedQty || 0) * i.unitCost, 0);
+      const updated: RestockOrder = {
+        ...order,
+        items: updatedItems,
+        totalEstimated,
+        status: 'received',
+        receivedAt: new Date().toISOString(),
+      };
       mutateBundle(activeBusiness.id, (b) => ({
         ...b,
         restockOrders: b.restockOrders.map((o) => (o.id === orderId ? updated : o)),
       }));
       void syncRecordDoc(activeBusiness.id, 'restockOrders', updated.id, updated);
-      logAudit('RECEIVE_RESTOCK', 'Stock', `Received order ${order.number} (${order.items.length} items)`);
-      notify(`Received ${order.number} into stock`, 'success');
+      logAudit('RECEIVE_RESTOCK', 'Stock', `Received ${order.number} (${receivedCount}/${updatedItems.length} items)`);
+      notify(
+        settings.language === 'ur'
+          ? `${order.number} کے ${receivedCount} آئٹمز اسٹاک میں شامل ہو گئے`
+          : `Received ${receivedCount} items from ${order.number} into stock`,
+        'success',
+      );
     },
-    [activeBusiness.id, data.restockOrders, adjustProductStock, mutateBundle, syncRecordDoc, logAudit, notify],
+    [activeBusiness.id, data.restockOrders, settings.language, adjustProductStock, mutateBundle, syncRecordDoc, logAudit, notify],
   );
 
   const upsertParty = useCallback(
@@ -999,7 +1036,7 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
           date: inv.date,
           billRef: inv.number,
           note: inv.note || `${inv.kind === 'return' ? 'Sale Return' : 'POS Invoice'} ${inv.number}`,
-          billNotes: inv.items.map((i) => `${i.name} × ${i.qty} @ ${i.unitPrice}`).join('; '),
+          billNotes: inv.items.map((i) => `${i.name} × ${i.qty} @ ${i.unitPrice} = ${i.lineTotal}`).join('\n'),
         });
       }
 
@@ -1136,15 +1173,86 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     [activeBusiness.id, activeStaff.name, settings.deviceName, mutateBundle, syncRecordDoc, logAudit, notify],
   );
 
+  const updateExpense = useCallback(
+    (id: string, patch: Partial<Omit<Expense, 'id' | 'businessId' | 'createdAt'>>) => {
+      let updated: Expense | null = null;
+      const now = new Date().toISOString();
+      mutateBundle(activeBusiness.id, (b) => {
+        const existing = b.expenses.find((e) => e.id === id);
+        if (!existing) return b;
+        const nextAmt = patch.amount !== undefined ? Math.max(0, Number(patch.amount) || 0) : existing.amount;
+        const delta = nextAmt - existing.amount;
+        const nextExp: Expense = {
+          ...existing,
+          ...patch,
+          amount: nextAmt,
+          title: patch.title !== undefined ? patch.title.trim() || existing.title : existing.title,
+        };
+        updated = nextExp;
+        const accounts =
+          existing.accountId && delta !== 0
+            ? b.accounts.map((a) =>
+                a.id === existing.accountId ? {...a, balance: Math.round((a.balance - delta) * 100) / 100, updatedAt: now} : a,
+              )
+            : b.accounts;
+        return {
+          ...b,
+          expenses: b.expenses.map((e) => (e.id === id ? nextExp : e)),
+          accounts,
+        };
+      });
+      if (updated) {
+        void syncRecordDoc(activeBusiness.id, 'expenses', id, updated);
+        const u = updated as Expense;
+        logAudit('UPDATE_EXPENSE', 'Expenses', `${u.scope.toUpperCase()} · ${u.category}: ${u.title} (${u.amount})`);
+        notify(settings.language === 'ur' ? `"${u.title}" اپ ڈیٹ ہو گیا` : `Updated "${u.title}"`, 'success');
+      }
+    },
+    [activeBusiness.id, mutateBundle, syncRecordDoc, logAudit, notify, settings.language],
+  );
+
   const saveRoznamchaDay = useCallback(
     (dayInput: Omit<RoznamchaDay, 'id' | 'businessId' | 'updatedAt' | 'calculatedSale'>) => {
-      // Formula: Sale = Ending - Starting + Total Outflow - Extra Expenses
-      const totalOutflow = dayInput.cashToBank + dayInput.otherOutflow + dayInput.shopExpenses + dayInput.extraExpenses + dayInput.pocketNight;
-      const calculatedSale = Math.round((dayInput.endingBalance - dayInput.openingBalance + totalOutflow - dayInput.extraExpenses) * 100) / 100;
+      const round2 = (n: number) => Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+      const morning = dayInput.pocketMorning || dayInput.openingBalance || 0;
+      const night = dayInput.pocketNight || dayInput.endingBalance || 0;
+      const supplierListSum = Array.isArray(dayInput.supplierPayments)
+        ? dayInput.supplierPayments.reduce((s, sp) => s + (Number(sp.amount) || 0), 0)
+        : 0;
+      const supplierPaid = round2(
+        typeof dayInput.supplierPaid === 'number' && dayInput.supplierPaid > 0
+          ? dayInput.supplierPaid
+          : supplierListSum,
+      );
+      const easypaisa = round2(dayInput.easypaisa || 0);
+      const shopExpenses = round2(dayInput.shopExpenses || 0);
+      const extraExpenses = round2(dayInput.extraExpenses || 0);
+      const cashToBank = round2(dayInput.cashToBank || 0);
+      const otherOutflow = round2(dayInput.otherOutflow || 0);
+
+      const difference = round2(night - morning);
+      const totalOutflow = round2(shopExpenses + supplierPaid + extraExpenses + cashToBank + otherOutflow);
+      // Shop Sale = (Pocket Night - Pocket Morning) + Shop Expenses + Supplier Paid + Bank/Other Outflow + EasyPaisa
+      const calculatedSale = round2(difference + shopExpenses + supplierPaid + cashToBank + otherOutflow + easypaisa);
+
       const next: RoznamchaDay = {
         ...dayInput,
         id: dayInput.date,
         businessId: activeBusiness.id,
+        openingBalance: round2(dayInput.openingBalance || morning),
+        endingBalance: round2(dayInput.endingBalance || night),
+        pocketMorning: round2(morning),
+        pocketNight: round2(night),
+        shopExpenses,
+        extraExpenses,
+        cashToBank,
+        otherOutflow,
+        supplierPaid,
+        supplierPayments: dayInput.supplierPayments || [],
+        easypaisa,
+        difference,
+        totalOutflow,
+        itemsSummary: dayInput.itemsSummary || '',
         calculatedSale,
         actor: activeStaff.name,
         deviceName: settings.deviceName,
@@ -1158,10 +1266,15 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
         };
       });
       void syncRecordDoc(activeBusiness.id, 'roznamcha', next.id, next);
-      logAudit('SAVE_ROZNAMCHA', 'Roznamcha', `${next.date} · Sale = ${calculatedSale}`);
-      notify(`Roznamcha saved for ${next.date}`, 'success');
+      logAudit('SAVE_ROZNAMCHA', 'Cashbook', `${next.date} · Sale = ${calculatedSale}`);
+      notify(
+        settings.language === 'ur'
+          ? `${next.date} کا روزنامچہ محفوظ ہو گیا`
+          : `Cashbook saved for ${next.date}`,
+        'success',
+      );
     },
-    [activeBusiness.id, activeStaff.name, settings.deviceName, mutateBundle, syncRecordDoc, logAudit, notify],
+    [activeBusiness.id, activeStaff.name, settings.deviceName, settings.language, mutateBundle, syncRecordDoc, logAudit, notify],
   );
 
   const upsertDiaryNote = useCallback(
@@ -1188,20 +1301,31 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
 
   const upsertStaff = useCallback(
     (member: Omit<StaffMember, 'id' | 'businessId' | 'createdAt'> & {id?: string}) => {
-      const next: StaffMember = {
-        ...member,
-        id: member.id || makeId('stf'),
-        businessId: activeBusiness.id,
-        createdAt: new Date().toISOString(),
-      };
+      let saved: StaffMember | null = null;
       mutateBundle(activeBusiness.id, (b) => {
-        const exists = b.staff.some((s) => s.id === next.id);
-        return {...b, staff: exists ? b.staff.map((s) => (s.id === next.id ? next : s)) : [...b.staff, next]};
+        const existing = member.id ? b.staff.find((s) => s.id === member.id) : undefined;
+        const next: StaffMember = existing
+          ? {...existing, ...member}
+          : {
+              ...member,
+              id: member.id || makeId('stf'),
+              businessId: activeBusiness.id,
+              createdAt: new Date().toISOString(),
+            };
+        saved = next;
+        void syncRecordDoc(activeBusiness.id, 'staff', next.id, next);
+        return {...b, staff: existing ? b.staff.map((s) => (s.id === next.id ? next : s)) : [...b.staff, next]};
       });
-      void syncRecordDoc(activeBusiness.id, 'staff', next.id, next);
-      notify(`Staff member "${next.name}" saved`, 'success');
+      if (saved) {
+        notify(
+          settings.language === 'ur'
+            ? `"${(saved as StaffMember).name}" محفوظ ہو گیا`
+            : `Staff member "${(saved as StaffMember).name}" saved`,
+          'success',
+        );
+      }
     },
-    [activeBusiness.id, mutateBundle, syncRecordDoc, notify],
+    [activeBusiness.id, settings.language, mutateBundle, syncRecordDoc, notify],
   );
 
   const softDelete = useCallback(
@@ -1351,15 +1475,30 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
   );
 
   const exportFullWorkspaceJson = useCallback(() => {
+    const activeData = allBundles[activeBusiness.id] || createEmptyBundle(activeBusiness.id);
     return {
       app: 'IPKbizpro',
-      version: '1.0',
+      version: '2.0',
       exportedAt: new Date().toISOString(),
+      businessName: activeBusiness.name,
+      // Top-level Android Kotlin-readable arrays (mirrors active business for bidirectional import/export)
+      roznamcha: activeData.roznamcha,
+      diary: activeData.diary,
+      expenses: activeData.expenses,
+      products: activeData.products,
+      parties: activeData.parties,
+      ledgerEntries: activeData.ledgerEntries,
+      invoices: activeData.invoices,
+      purchases: activeData.purchases,
+      accounts: activeData.accounts,
+      staff: activeData.staff,
+      categories: activeData.categories,
+      // Native multi-business workspace archive
       businesses,
       allBundles,
       settings: {...settings, pinHash: ''},
     };
-  }, [businesses, allBundles, settings]);
+  }, [activeBusiness, businesses, allBundles, settings]);
 
   const restoreFullWorkspaceJson = useCallback(
     (raw: Record<string, unknown>) => {
@@ -2030,6 +2169,7 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     upsertAccount,
     recordCashTransaction,
     addExpense,
+    updateExpense,
     saveRoznamchaDay,
     upsertDiaryNote,
     upsertStaff,

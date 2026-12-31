@@ -266,7 +266,7 @@ export const DiaryView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => navigateTo('roznamcha', {date: n.date})}
-                        title={lang === 'ur' ? 'اس دن کا روزنامچہ کھولیں' : 'Open cashbook for this date'}
+                        title={lang === 'ur' ? 'اس دن کا روزنامچہ کھولیں' : 'Open Cashbook for this date'}
                         className="hover:text-teal-700 dark:hover:text-teal-400 underline decoration-dotted underline-offset-2"
                       >
                         {n.date}

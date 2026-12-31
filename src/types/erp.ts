@@ -167,6 +167,8 @@ export interface RestockOrderItem {
   currentQty: number;
   orderQty: number;
   unitCost: number;
+  received?: boolean;
+  receivedQty?: number;
 }
 
 export interface RestockOrder {
@@ -177,6 +179,7 @@ export interface RestockOrder {
   status: 'draft' | 'ordered' | 'received';
   items: RestockOrderItem[];
   totalEstimated: number;
+  note?: string;
   createdAt: string;
   receivedAt?: string;
 }
@@ -253,6 +256,13 @@ export interface Expense {
   createdAt: string;
 }
 
+export interface RoznamchaSupplierPayment {
+  id: string;
+  name: string;
+  amount: number;
+  note?: string;
+}
+
 export interface RoznamchaDay {
   id: string; // YYYY-MM-DD
   businessId: string;
@@ -265,6 +275,12 @@ export interface RoznamchaDay {
   otherOutflow: number;
   shopExpenses: number;
   extraExpenses: number; // salary / extra — excluded from reducing shop sale
+  supplierPaid?: number;
+  supplierPayments?: RoznamchaSupplierPayment[];
+  easypaisa?: number;
+  difference?: number;
+  totalOutflow?: number;
+  itemsSummary?: string;
   note: string;
   calculatedSale: number;
   actor?: string;
@@ -294,6 +310,7 @@ export interface StaffMember {
   role: StaffRole;
   phone: string;
   active: boolean;
+  signatureDataUrl?: string;
   createdAt: string;
 }
 

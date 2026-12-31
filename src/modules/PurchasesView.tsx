@@ -82,13 +82,15 @@ export const PurchasesView: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="no-print inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1">
-        <button type="button" onClick={() => setKind('purchase')} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${kind === 'purchase' ? 'bg-teal-700 text-white' : 'text-slate-600 dark:text-slate-300'}`}>
-          {lang === 'ur' ? 'خریداری بل' : 'Purchase Bill'}
-        </button>
-        <button type="button" onClick={() => setKind('return')} className={`inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-medium rounded-md ${kind === 'return' ? 'bg-amber-600 text-white' : 'text-slate-600 dark:text-slate-300'}`}>
-          <RotateCcw className="w-3 h-3" /> {lang === 'ur' ? 'خریداری واپسی' : 'Purchase Return'}
-        </button>
+      <div className="no-print sticky top-14 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-2 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+        <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1">
+          <button type="button" onClick={() => setKind('purchase')} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${kind === 'purchase' ? 'bg-teal-700 text-white' : 'text-slate-600 dark:text-slate-300'}`}>
+            {lang === 'ur' ? 'خریداری بل' : 'Purchase Bill'}
+          </button>
+          <button type="button" onClick={() => setKind('return')} className={`inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-medium rounded-md ${kind === 'return' ? 'bg-amber-600 text-white' : 'text-slate-600 dark:text-slate-300'}`}>
+            <RotateCcw className="w-3 h-3" /> {lang === 'ur' ? 'خریداری واپسی' : 'Purchase Return'}
+          </button>
+        </div>
       </div>
 
       <div className="no-print rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">

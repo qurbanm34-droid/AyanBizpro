@@ -41,7 +41,7 @@ export const PERMISSION_LABELS: Record<PermissionKey, {en: string; ur: string}> 
   canEditKhata: {en: 'Khata Entries', ur: 'کھاتہ اندراجات'},
   canManageCashBank: {en: 'Cash & Bank', ur: 'کیش اور بینک'},
   canManageExpenses: {en: 'Expenses', ur: 'اخراجات'},
-  canManageRoznamcha: {en: 'Roznamcha (Cashbook)', ur: 'روزنامچہ'},
+  canManageRoznamcha: {en: 'Cashbook', ur: 'روزنامچہ'},
   canViewReports: {en: 'View Reports', ur: 'رپورٹس دیکھیں'},
   canExportData: {en: 'Print / PDF / Excel', ur: 'پرنٹ / پی ڈی ایف / ایکسل'},
   canDelete: {en: 'Move to Trash (Delete)', ur: 'ری سائیکل بن میں بھیجنا (حذف)'},

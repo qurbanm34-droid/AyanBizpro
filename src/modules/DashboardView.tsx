@@ -30,7 +30,7 @@ const MODULE_META: Record<
   stock: {icon: Package, descEn: 'Inventory & barcodes', descUr: 'اسٹاک اور بارکوڈز', tint: 'text-sky-700 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60'},
   khata: {icon: BookOpen, descEn: 'Customer & supplier ledger', descUr: 'کسٹمر و سپلائر کھاتہ', tint: 'text-indigo-700 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60'},
   purchases: {icon: Truck, descEn: 'Supplier bills & returns', descUr: 'خریداری بل اور واپسی', tint: 'text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60'},
-  roznamcha: {icon: CalendarCheck2, descEn: 'Daily cashbook & sale', descUr: 'روزانہ کیش بک اور سیل', tint: 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60'},
+  roznamcha: {icon: CalendarCheck2, descEn: 'Daily cashbook & sale', descUr: 'روزنامچہ اور سیل', tint: 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60'},
   expenses: {icon: Receipt, descEn: 'Shop & salary expenses', descUr: 'دکان اور تنخواہ اخراجات', tint: 'text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60'},
   cashbank: {icon: Landmark, descEn: 'Accounts & transfers', descUr: 'کیش، بینک اور ٹرانسفر', tint: 'text-cyan-700 dark:text-cyan-400 bg-cyan-50 dark:bg-cyan-950/60'},
   reports: {icon: BarChart3, descEn: 'Profit, Excel & PDF', descUr: 'منافع، ایکسل اور پی ڈی ایف', tint: 'text-violet-700 dark:text-violet-400 bg-violet-50 dark:bg-violet-950/60'},
@@ -321,7 +321,7 @@ export const DashboardView: React.FC = () => {
             {label: t('supplierPayable', lang), value: formatMoney(metrics.supplierPayable, cur), sub: `${data.parties.filter((p) => p.kind === 'supplier').length} suppliers`, onClick: () => setActiveModule('purchases')},
             {label: t('stockValue', lang), value: formatMoney(metrics.stockValue, cur), sub: `${data.products.filter((p) => !p.archived).length} items`, onClick: () => setActiveModule('stock')},
             {label: t('lowStockAlerts', lang), value: String(metrics.lowStockCount), sub: metrics.lowStockCount > 0 ? 'Needs restock' : 'All stocked', onClick: () => setActiveModule('stock'), warn: metrics.lowStockCount > 0},
-            {label: t('roznamcha', lang), value: formatMoney(data.roznamcha.find((r) => r.date === today)?.calculatedSale || 0, cur), sub: data.roznamcha.find((r) => r.date === today) ? 'Saved today' : 'Open cashbook', onClick: () => setActiveModule('roznamcha')},
+            {label: t('roznamcha', lang), value: formatMoney(data.roznamcha.find((r) => r.date === today)?.calculatedSale || 0, cur), sub: data.roznamcha.find((r) => r.date === today) ? (lang === 'ur' ? 'آج محفوظ' : 'Saved today') : (lang === 'ur' ? 'روزنامچہ کھولیں' : 'Open Cashbook'), onClick: () => setActiveModule('roznamcha')},
           ].map((stat) => (
             <button
               key={stat.label}

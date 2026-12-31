@@ -68,13 +68,13 @@ export const ReportsView: React.FC = () => {
       {name: 'ItemProfit', rows: itemProfitGrid.map((r) => ({Item: r.name, Qty: r.qty, Revenue: r.revenue, Cost: r.cost, Profit: r.profit}))},
       {name: 'KhataUntruncated', rows: ledger.map((e) => ({Date: e.date, Party: e.partyName, Type: e.type, Amount: e.amount, BalanceAfter: e.balanceAfter, Collector: e.collector, Device: e.deviceName, FullNote: e.note, FullBillDetails: e.billNotes}))},
       {name: 'Expenses', rows: expenses.map((e) => ({Date: e.date, Scope: e.scope, Category: e.category, Title: e.title, Amount: e.amount, Note: e.note}))},
-      {name: 'Roznamcha', rows: roz.map((r) => ({Date: r.date, Opening: r.openingBalance, Ending: r.endingBalance, ShopExp: r.shopExpenses, ExtraExp: r.extraExpenses, Sale: r.calculatedSale}))},
+      {name: 'Cashbook', rows: roz.map((r) => ({Date: r.date, PocketMorning: r.pocketMorning || r.openingBalance, PocketNight: r.pocketNight || r.endingBalance, Expenses: r.shopExpenses, Supplier: r.supplierPaid || 0, ExtraExp: r.extraExpenses, EasyPaisa: r.easypaisa || 0, ShopSale: r.calculatedSale}))},
     ]);
   };
 
   return (
     <div className="space-y-4">
-      <div className="no-print flex flex-wrap items-center justify-between gap-2">
+      <div className="no-print sticky top-14 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-2 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
           {([['today', 'Today'], ['5d', '5 Days'], ['week', 'Weekly'], ['month', 'Monthly'], ['all', 'All Time'], ['custom', 'Custom']] as const).map(([id, label]) => (
             <button key={id} type="button" onClick={() => setPreset(id)} className={`px-2.5 py-1.5 text-xs font-medium rounded-md ${preset === id ? 'bg-white dark:bg-slate-900 shadow-sm' : 'text-slate-600 dark:text-slate-300'}`}>
@@ -123,7 +123,7 @@ export const ReportsView: React.FC = () => {
       </div>
 
       <div className="no-print inline-flex flex-wrap gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
-        {([['summary', 'Overview'], ['items', 'Item Profit Grid'], ['khata', 'Khata Details'], ['expenses', 'Expenses'], ['roznamcha', 'Roznamcha']] as const).map(([id, label]) => (
+        {([['summary', 'Overview'], ['items', 'Item Profit Grid'], ['khata', 'Khata Details'], ['expenses', 'Expenses'], ['roznamcha', 'Cashbook']] as const).map(([id, label]) => (
           <button key={id} type="button" onClick={() => setSection(id)} className={`px-3 py-1.5 text-xs font-medium rounded-md ${section === id ? 'bg-white dark:bg-slate-900 shadow-sm' : 'text-slate-600 dark:text-slate-300'}`}>
             {label}
           </button>
@@ -238,12 +238,12 @@ export const ReportsView: React.FC = () => {
                 <th className="px-4 py-2.5 text-end">Ending</th>
                 <th className="px-4 py-2.5 text-end">Shop Exp</th>
                 <th className="px-4 py-2.5 text-end">Extra Exp</th>
-                <th className="px-4 py-2.5 text-end">Roznamcha Sale</th>
+                <th className="px-4 py-2.5 text-end">Cashbook Sale</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {roz.length === 0 ? (
-                <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-400">No Roznamcha records in this range. Switch to Item Profit or Khata Details above.</td></tr>
+                <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-400">No Cashbook records in this range. Switch to Item Profit or Khata Details above.</td></tr>
               ) : (
                 roz.map((r) => (
                   <tr key={r.id}>
