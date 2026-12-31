@@ -17,6 +17,8 @@ import {
   UserPlus,
   Users,
   WifiOff,
+  QrCode,
+  X,
 } from 'lucide-react';
 import {useERP, type ServerBusinessInfo, type ServerUserInfo} from '../store/ERPContext';
 import type {StaffRole} from '../types/erp';
@@ -50,7 +52,12 @@ interface AdminUserRow extends ServerUserInfo {
 
 const STAFF_ROLES: StaffRole[] = ['Manager', 'Salesperson', 'Stock Manager', 'Accountant'];
 
-export const ServerAuthPanel: React.FC = () => {
+interface ServerAuthPanelProps {
+  defaultTab?: 'login' | 'join' | 'register' | 'setup';
+  hideGuide?: boolean;
+}
+
+export const ServerAuthPanel: React.FC<ServerAuthPanelProps> = ({defaultTab = 'login', hideGuide = false}) => {
   const {
     settings,
     updateSettings,
@@ -77,8 +84,11 @@ export const ServerAuthPanel: React.FC = () => {
     } catch {
       // ignore
     }
-    return 'login';
+    return defaultTab;
   });
+  const [qrScanOpen, setQrScanOpen] = useState(false);
+  const [qrScanError, setQrScanError] = useState<string | null>(null);
+  const qrVideoRef = React.useRef<HTMLVideoElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -158,6 +168,105 @@ export const ServerAuthPanel: React.FC = () => {
   useEffect(() => {
     void loadStatus();
   }, [loadStatus]);
+
+  // Helper: extract joinCode & optional server URL from pasted URL or plain code
+  const applyJoinInput = useCallback(
+    (raw: string) => {
+      const trimmed = raw.trim();
+      if (/^https?:\/\//i.test(trimmed) || trimmed.includes('joinCode=')) {
+        try {
+          const parsed = new URL(trimmed.startsWith('http') ? trimmed : `https://x.local/?${trimmed.replace(/^\?/, '')}`);
+          const code = (parsed.searchParams.get('joinCode') || '').trim().toUpperCase();
+          if (code) setJoinCode(code);
+          if (/^https?:\/\//i.test(trimmed) && parsed.origin && parsed.origin !== 'https://x.local') {
+            setApiBase(parsed.origin);
+            setServerUrlInput(parsed.origin);
+            setServerReachable(null);
+            notify(
+              isUr ? `لنک کوڈ اور سرور URL خودکار سیٹ ہو گئے: ${code}` : `Auto-detected Link Code & Server URL: ${code}`,
+              'success',
+            );
+          }
+          return true;
+        } catch {
+          // fall through to plain uppercase code
+        }
+      }
+      setJoinCode(trimmed.toUpperCase());
+      return false;
+    },
+    [isUr, notify],
+  );
+
+  // Camera QR Scanner (works on Android Chrome / Edge / supporting mobile & desktop browsers)
+  useEffect(() => {
+    if (!qrScanOpen) return;
+    let cancelled = false;
+    let stream: MediaStream | null = null;
+    let timerId: number | null = null;
+    setQrScanError(null);
+
+    const start = async () => {
+      const DetectorCtor = (window as unknown as {BarcodeDetector?: new (opts?: {formats?: string[]}) => {detect: (src: HTMLVideoElement) => Promise<{rawValue?: string}[]>}}).BarcodeDetector;
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setQrScanError(
+          isUr
+            ? 'کیمرہ دستیاب نہیں ہے۔ براہ کرم لنک کوڈ یا مکمل لنک اوپر پیسٹ کریں۔'
+            : 'Camera not available. Please paste the Link Code or full Join Link URL.',
+        );
+        return;
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}});
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (qrVideoRef.current) {
+          qrVideoRef.current.srcObject = stream;
+          await qrVideoRef.current.play().catch(() => {});
+        }
+        if (!DetectorCtor) {
+          setQrScanError(
+            isUr
+              ? 'اس براؤزر میں خودکار QR اسکین سپورٹ نہیں ہے۔ فون کیمرہ سے اسکین کر کے لنک کھولیں یا کوڈ پیسٹ کریں۔'
+              : 'Live QR scan is not supported in this browser. Scan with your phone camera app to open the link, or paste the Link Code.',
+          );
+          return;
+        }
+        const detector = new DetectorCtor({formats: ['qr_code']});
+        const tick = async () => {
+          if (cancelled || !qrVideoRef.current) return;
+          try {
+            const codes = await detector.detect(qrVideoRef.current);
+            const val = codes?.[0]?.rawValue;
+            if (val) {
+              applyJoinInput(val);
+              setQrScanOpen(false);
+              return;
+            }
+          } catch {
+            // keep scanning
+          }
+          timerId = window.setTimeout(() => void tick(), 250);
+        };
+        void tick();
+      } catch {
+        setQrScanError(
+          isUr
+            ? 'کیمرہ کھولنے کی اجازت نہیں ملی۔ براہ کرم لنک کوڈ دستی درج کریں۔'
+            : 'Camera permission denied. Please enter the Link Code manually.',
+        );
+      }
+    };
+    void start();
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+    };
+  }, [qrScanOpen, applyJoinInput, isUr]);
 
   const handleSaveServerUrl = async () => {
     const clean = serverUrlInput.trim().replace(/\/+$/, '');
@@ -806,6 +915,7 @@ export const ServerAuthPanel: React.FC = () => {
         </div>
 
         {/* Clear Developer, Sign-Up & Multi-Device Guide */}
+        {!hideGuide && (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/50 p-3 text-[11px] leading-relaxed space-y-1.5">
           <p className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
             <Info className="w-3.5 h-3.5 text-teal-700 shrink-0" />
@@ -840,6 +950,7 @@ export const ServerAuthPanel: React.FC = () => {
             </li>
           </ul>
         </div>
+        )}
 
         {/* Collapsible Live Server URL (crucial for APK / EXE / Static Hosting) */}
         {showServerUrl && (
@@ -908,18 +1019,28 @@ export const ServerAuthPanel: React.FC = () => {
           <form onSubmit={handleJoinBusiness} className="space-y-3 rounded-xl border border-teal-200 dark:border-teal-900 bg-teal-50/40 dark:bg-teal-950/20 p-4">
             <p className="text-xs text-slate-700 dark:text-slate-300">
               {isUr
-                ? 'مین صارف (ایڈمن) سے لنک کوڈ لیں، اپنا نام اور اس ڈیوائس کا نام لکھیں، اور ایک ہی کھاتے سے فوری جڑ جائیں۔'
-                : 'Enter the Link Code from the Main User (Admin), your Name, and this Device Name to connect this phone or laptop to the same shop account.'}
+                ? 'PC کو موبائل سے یا موبائل کو موبائل سے جوڑیں: مین ڈیوائس سے لنک کوڈ یا QR اسکین کریں، یا پورا لنک URL پیسٹ کریں۔'
+                : 'Link PC ↔ Mobile or Mobile ↔ Mobile: enter the Link Code, paste the full Join Link URL, or scan the QR code from the main device.'}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input
-                type="text"
-                required
-                value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                placeholder={isUr ? 'لنک کوڈ (مثلاً IPK-AB12CD)' : 'Link Code (e.g. IPK-AB12CD)'}
-                className="rounded-lg border border-teal-300 dark:border-teal-800 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono uppercase"
-              />
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  required
+                  value={joinCode}
+                  onChange={(e) => applyJoinInput(e.target.value)}
+                  placeholder={isUr ? 'لنک کوڈ یا URL (IPK-...)' : 'Link Code or URL (IPK-...)'}
+                  className="flex-1 min-w-0 rounded-lg border border-teal-300 dark:border-teal-800 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono uppercase"
+                />
+                <button
+                  type="button"
+                  onClick={() => setQrScanOpen(true)}
+                  title={isUr ? 'QR اسکین کریں' : 'Scan QR Code'}
+                  className="inline-flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-2.5 shrink-0"
+                >
+                  <QrCode className="w-4 h-4" />
+                </button>
+              </div>
               <input
                 type="text"
                 required
@@ -965,6 +1086,36 @@ export const ServerAuthPanel: React.FC = () => {
                 {busy ? (isUr ? 'لنک ہو رہا ہے...' : 'Linking…') : isUr ? 'ڈیوائس لنک کریں' : 'Link This Device'}
               </button>
             </div>
+            {qrScanOpen && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+                <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3 shadow-2xl">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold flex items-center gap-1.5">
+                      <QrCode className="w-4 h-4 text-teal-700" />
+                      {isUr ? 'ڈیوائس لنک QR اسکین کریں' : 'Scan Device Link QR'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQrScanOpen(false)}
+                      className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="rounded-xl overflow-hidden bg-slate-950 aspect-square flex items-center justify-center">
+                    <video ref={qrVideoRef} playsInline muted className="w-full h-full object-cover" />
+                  </div>
+                  {qrScanError && (
+                    <p className="text-xs text-rose-600 dark:text-rose-400 text-center">{qrScanError}</p>
+                  )}
+                  <p className="text-[11px] text-slate-500 text-center">
+                    {isUr
+                      ? 'دوسرے موبائل یا کمپیوٹر کی Settings میں دکھائے گئے QR کوڈ کے سامنے کیمرہ رکھیں۔'
+                      : 'Point camera at the Link QR shown in Settings on your PC or other phone.'}
+                  </p>
+                </div>
+              </div>
+            )}
           </form>
         )}
 

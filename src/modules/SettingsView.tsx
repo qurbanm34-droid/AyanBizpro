@@ -21,6 +21,7 @@ import {decryptEscrow, encryptEscrow, hashPin} from '../utils/crypto';
 import {downloadJsonFile, makeId, todayIso} from '../utils/export';
 import {PWAInstallButton} from '../components/PWAComponents';
 import {ServerAuthPanel} from '../components/ServerAuthPanel';
+import {ThemePicker} from '../components/ThemePicker';
 
 const ROLES: StaffRole[] = ['Owner', 'Manager', 'Salesperson', 'Stock Manager', 'Accountant'];
 
@@ -119,11 +120,40 @@ export const SettingsView: React.FC = () => {
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      updateBusiness(activeBusiness.id, {logoDataUrl: String(reader.result)});
-      notify(settings.language === 'ur' ? 'کاروبار کا لوگو محفوظ ہو گیا' : 'Business logo saved', 'success');
+      const rawDataUrl = String(reader.result || '');
+      // Keep original crisp image if <= 900KB
+      if (file.size <= 900 * 1024) {
+        updateBusiness(activeBusiness.id, {logoDataUrl: rawDataUrl});
+        notify(settings.language === 'ur' ? 'کاروبار کا لوگو محفوظ ہو گیا' : 'Business logo saved (HD)', 'success');
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1024;
+        const ratio = Math.min(1, maxSide / Math.max(img.width || maxSide, img.height || maxSide));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round((img.width || maxSide) * ratio));
+        canvas.height = Math.max(1, Math.round((img.height || maxSide) * ratio));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const isPng = file.type.includes('png') || file.type.includes('webp');
+        const cleanDataUrl = isPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.94);
+        updateBusiness(activeBusiness.id, {logoDataUrl: cleanDataUrl});
+        notify(settings.language === 'ur' ? 'کاروبار کا لوگو محفوظ ہو گیا' : 'Business logo saved (HD)', 'success');
+      };
+      img.onerror = () => {
+        updateBusiness(activeBusiness.id, {logoDataUrl: rawDataUrl});
+        notify(settings.language === 'ur' ? 'کاروبار کا لوگو محفوظ ہو گیا' : 'Business logo saved', 'success');
+      };
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   };
@@ -394,15 +424,18 @@ export const SettingsView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800 pt-4">
+          <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3">
             <div>
-              <h4 className="font-semibold text-sm">Theme</h4>
-              <p className="text-xs text-slate-500">Switch between crisp Light and Dark modes.</p>
+              <h4 className="font-semibold text-sm">
+                {settings.language === 'ur' ? 'تھیم اور رنگ (8 پروفیشنل تھیمز)' : 'Theme & Colors (8 Curated Themes)'}
+              </h4>
+              <p className="text-xs text-slate-500">
+                {settings.language === 'ur'
+                  ? 'اپنی پسند کی لائٹ یا ڈارک تھیم منتخب کریں — پوری ایپ کے رنگ فوراً تبدیل ہو جائیں گے۔'
+                  : 'Pick any Light or Dark color theme — updates buttons, sidebar, borders, and surfaces across the entire app.'}
+              </p>
             </div>
-            <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 p-1">
-              <button type="button" onClick={() => updateSettings({theme: 'light'})} className={`px-3 py-1.5 text-xs font-medium rounded ${settings.theme === 'light' ? 'bg-teal-700 text-white' : ''}`}>Light</button>
-              <button type="button" onClick={() => updateSettings({theme: 'dark'})} className={`px-3 py-1.5 text-xs font-medium rounded ${settings.theme === 'dark' ? 'bg-teal-700 text-white' : ''}`}>Dark</button>
-            </div>
+            <ThemePicker variant="grid" />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800 pt-4">
@@ -571,15 +604,31 @@ export const SettingsView: React.FC = () => {
                             const rawDataUrl = String(reader.result || '');
                             const img = new Image();
                             img.onload = () => {
-                              const maxW = 420;
-                              const maxH = 160;
-                              const ratio = Math.min(1, maxW / (img.width || maxW), maxH / (img.height || maxH));
+                              const maxW = 1000;
+                              const maxH = 400;
+                              const w = img.width || maxW;
+                              const h = img.height || maxH;
+                              // Keep original untouched transparent PNG when already compact & crisp
+                              if (w <= maxW && h <= maxH && file.size <= 600 * 1024) {
+                                upsertStaff({
+                                  id: s.id,
+                                  name: s.name,
+                                  role: s.role,
+                                  phone: s.phone,
+                                  active: s.active,
+                                  signatureDataUrl: rawDataUrl,
+                                });
+                                return;
+                              }
+                              const ratio = Math.min(1, maxW / w, maxH / h);
                               const canvas = document.createElement('canvas');
-                              canvas.width = Math.max(1, Math.round((img.width || maxW) * ratio));
-                              canvas.height = Math.max(1, Math.round((img.height || maxH) * ratio));
+                              canvas.width = Math.max(1, Math.round(w * ratio));
+                              canvas.height = Math.max(1, Math.round(h * ratio));
                               const ctx = canvas.getContext('2d');
                               if (!ctx) return;
-                              // Keep pure transparent PNG background
+                              ctx.imageSmoothingEnabled = true;
+                              ctx.imageSmoothingQuality = 'high';
+                              // Keep pure transparent PNG background at HD resolution
                               ctx.clearRect(0, 0, canvas.width, canvas.height);
                               ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
                               const cleanPng = canvas.toDataURL('image/png');

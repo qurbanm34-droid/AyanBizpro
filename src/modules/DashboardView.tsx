@@ -26,18 +26,18 @@ const MODULE_META: Record<
   Exclude<ModuleId, 'dashboard'>,
   {icon: React.FC<{className?: string}>; descEn: string; descUr: string; tint: string}
 > = {
-  pos: {icon: ShoppingCart, descEn: 'Fast billing & returns', descUr: 'فوری بلنگ اور واپسی', tint: 'text-teal-700 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/60'},
-  stock: {icon: Package, descEn: 'Inventory & barcodes', descUr: 'اسٹاک اور بارکوڈز', tint: 'text-sky-700 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60'},
-  khata: {icon: BookOpen, descEn: 'Customer & supplier ledger', descUr: 'کسٹمر و سپلائر کھاتہ', tint: 'text-indigo-700 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60'},
-  purchases: {icon: Truck, descEn: 'Supplier bills & returns', descUr: 'خریداری بل اور واپسی', tint: 'text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60'},
-  roznamcha: {icon: CalendarCheck2, descEn: 'Daily cashbook & sale', descUr: 'روزنامچہ اور سیل', tint: 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60'},
-  expenses: {icon: Receipt, descEn: 'Shop & salary expenses', descUr: 'دکان اور تنخواہ اخراجات', tint: 'text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60'},
-  cashbank: {icon: Landmark, descEn: 'Accounts & transfers', descUr: 'کیش، بینک اور ٹرانسفر', tint: 'text-cyan-700 dark:text-cyan-400 bg-cyan-50 dark:bg-cyan-950/60'},
-  reports: {icon: BarChart3, descEn: 'Profit, Excel & PDF', descUr: 'منافع، ایکسل اور پی ڈی ایف', tint: 'text-violet-700 dark:text-violet-400 bg-violet-50 dark:bg-violet-950/60'},
-  diary: {icon: NotebookPen, descEn: 'Notes, voice & photos', descUr: 'نوٹس، وائس اور تصاویر', tint: 'text-orange-700 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/60'},
+  pos: {icon: ShoppingCart, descEn: 'Fast billing & returns', descUr: 'فوری بلنگ اور واپسی', tint: 'text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60'},
+  stock: {icon: Package, descEn: 'Inventory & barcodes', descUr: 'اسٹاک اور بارکوڈز', tint: 'text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800/80'},
+  khata: {icon: BookOpen, descEn: 'Customer & supplier ledger', descUr: 'کسٹمر و سپلائر کھاتہ', tint: 'text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60'},
+  purchases: {icon: Truck, descEn: 'Supplier bills & returns', descUr: 'خریداری بل اور واپسی', tint: 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50'},
+  roznamcha: {icon: CalendarCheck2, descEn: 'Daily cashbook & sale', descUr: 'روزنامچہ اور سیل', tint: 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50'},
+  expenses: {icon: Receipt, descEn: 'Shop & salary expenses', descUr: 'دکان اور تنخواہ اخراجات', tint: 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50'},
+  cashbank: {icon: Landmark, descEn: 'Accounts & transfers', descUr: 'کیش، بینک اور ٹرانسفر', tint: 'text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800/80'},
+  reports: {icon: BarChart3, descEn: 'Profit, Excel & PDF', descUr: 'منافع، ایکسل اور پی ڈی ایف', tint: 'text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60'},
+  diary: {icon: NotebookPen, descEn: 'Notes, voice & photos', descUr: 'نوٹس، وائس اور تصاویر', tint: 'text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800/80'},
   ai: {icon: Bot, descEn: 'Smart assistant & OCR', descUr: 'اسمارٹ اسسٹنٹ اور او سی آر', tint: 'text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60'},
-  trash: {icon: Trash2, descEn: 'Deleted items & restore', descUr: 'حذف شدہ ریکارڈ بحالی', tint: 'text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800'},
-  settings: {icon: Settings, descEn: 'Profiles, sync & lock', descUr: 'پروفائل، سنک اور لاک', tint: 'text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800'},
+  trash: {icon: Trash2, descEn: 'Deleted items & restore', descUr: 'حذف شدہ ریکارڈ بحالی', tint: 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/80'},
+  settings: {icon: Settings, descEn: 'Profiles, sync & lock', descUr: 'پروفائل، سنک اور لاک', tint: 'text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800/80'},
 };
 
 export const DashboardView: React.FC = () => {

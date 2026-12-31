@@ -21,6 +21,7 @@ import {
   testFirestoreConnection,
 } from '../lib/firebase';
 import {apiFetchJson} from '../utils/api';
+import {getThemeMeta, isDarkTheme, resolveThemeId} from '../config/themes';
 import type {
   AppSettingsState,
   AuditLog,
@@ -326,13 +327,21 @@ export const ERPProvider: React.FC<{children: React.ReactNode}> = ({children}) =
   useEffect(() => safeWriteJson(STORAGE_BUSINESSES, businesses), [businesses]);
   useEffect(() => safeWriteJson(STORAGE_DATA, allBundles), [allBundles]);
 
-  // Apply theme, language RTL, and UI button/font scale to <html>
+  // Apply theme, dark class, language RTL, and UI button/font scale to <html>
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.toggle('dark', settings.theme === 'dark');
+    const themeId = resolveThemeId(settings.theme);
+    const dark = isDarkTheme(themeId);
+    root.setAttribute('data-theme', themeId);
+    root.classList.toggle('dark', dark);
+    root.style.colorScheme = dark ? 'dark' : 'light';
     root.lang = settings.language;
     root.dir = settings.language === 'ur' ? 'rtl' : 'ltr';
     root.setAttribute('data-scale', settings.uiScale);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', getThemeMeta(themeId).swatches.accent);
+    }
   }, [settings.theme, settings.language, settings.uiScale]);
 
   // Test Firestore connection at boot

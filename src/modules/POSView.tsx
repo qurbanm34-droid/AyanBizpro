@@ -720,14 +720,15 @@ export const POSView: React.FC = () => {
                       src={activeBusiness.logoDataUrl}
                       alt={activeBusiness.name}
                       style={{
-                        width: '50px',
-                        height: '50px',
+                        width: '58px',
+                        height: '58px',
                         borderRadius: '6px',
                         objectFit: 'contain',
                         border: '1.5px solid #0f766e',
                         backgroundColor: '#ffffff',
                         padding: '2px',
                         flexShrink: 0,
+                        imageRendering: 'auto',
                       }}
                     />
                   ) : (
@@ -911,12 +912,12 @@ export const POSView: React.FC = () => {
                         </div>
                       </div>
                       <div style={{flex: 1, textAlign: 'center'}}>
-                        <div style={{minHeight: '24px', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', paddingBottom: '2px'}}>
+                        <div style={{minHeight: '32px', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', paddingBottom: '2px'}}>
                           {hasSig && (
                             <img
                               src={sigStaff.signatureDataUrl}
                               alt={sigStaff.name}
-                              style={{maxHeight: '42px', maxWidth: '140px', objectFit: 'contain', display: 'block'}}
+                              style={{maxHeight: '54px', maxWidth: '175px', objectFit: 'contain', display: 'block', imageRendering: 'auto'}}
                             />
                           )}
                         </div>

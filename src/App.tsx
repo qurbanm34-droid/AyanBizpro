@@ -26,6 +26,9 @@ import {ERPProvider, useERP} from './store/ERPContext';
 import {APP_BRAND} from './config/branding';
 import {ErrorBoundary} from './components/ErrorBoundary';
 import {AppLockScreen} from './components/AppLockScreen';
+import {StartupAuthGate} from './components/StartupAuthGate';
+import {ThemePicker} from './components/ThemePicker';
+import {isDarkTheme, toggleLightDarkTheme} from './config/themes';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAComponents';
 import {DashboardView} from './modules/DashboardView';
 import {POSView} from './modules/POSView';
@@ -81,6 +84,7 @@ const AppShell: React.FC = () => {
     user,
     syncState,
     serverUser,
+    authReady,
     pendingSyncCount,
     loginWithGoogle,
     isLocked,
@@ -90,6 +94,26 @@ const AppShell: React.FC = () => {
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [offlineBypass, setOfflineBypass] = useState<boolean>(() => {
+    try {
+      if (new URLSearchParams(window.location.search).get('joinCode')) return false;
+      return localStorage.getItem('ipkbizpro_started_offline_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  // Reset offline bypass once user logs in so logging out later returns cleanly to Registration screen
+  React.useEffect(() => {
+    if (serverUser || user) {
+      setOfflineBypass(false);
+      try {
+        localStorage.removeItem('ipkbizpro_started_offline_v1');
+      } catch {
+        // ignore
+      }
+    }
+  }, [serverUser, user]);
 
   const lang = settings.language;
 
@@ -129,6 +153,29 @@ const AppShell: React.FC = () => {
     }
     return list;
   }, [activeBusiness.notifications, data.products, data.parties, syncState]);
+
+  const hasJoinCodeInUrl = (() => {
+    try {
+      return Boolean(new URLSearchParams(window.location.search).get('joinCode'));
+    } catch {
+      return false;
+    }
+  })();
+
+  if (authReady && !serverUser && !user && (!offlineBypass || hasJoinCodeInUrl)) {
+    return (
+      <StartupAuthGate
+        onContinueOffline={() => {
+          setOfflineBypass(true);
+          try {
+            localStorage.setItem('ipkbizpro_started_offline_v1', '1');
+          } catch {
+            // ignore
+          }
+        }}
+      />
+    );
+  }
 
   if (isLocked && settings.pinEnabled && settings.pinHash) {
     return <AppLockScreen />;
@@ -221,10 +268,17 @@ const AppShell: React.FC = () => {
           ) : (
             <button
               type="button"
-              onClick={() => navigateTo('settings', {tab: 'sync'})}
+              onClick={() => {
+                setOfflineBypass(false);
+                try {
+                  localStorage.removeItem('ipkbizpro_started_offline_v1');
+                } catch {
+                  // ignore
+                }
+              }}
               className="w-full flex items-center justify-center gap-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white px-3 py-2 text-xs font-medium whitespace-nowrap"
             >
-              <span>{lang === 'ur' ? 'سائن ان / نیا اکاؤنٹ اور سنک' : 'Sign In / Sign Up & Sync'}</span>
+              <span>{lang === 'ur' ? 'رجسٹریشن / ڈیوائس لنک' : 'Register / Link Device'}</span>
             </button>
           )}
           {user ? (
@@ -283,13 +337,14 @@ const AppShell: React.FC = () => {
             >
               {lang === 'en' ? 'اردو' : 'EN'}
             </button>
+            <ThemePicker variant="popover" />
             <button
               type="button"
-              onClick={() => updateSettings({theme: settings.theme === 'dark' ? 'light' : 'dark'})}
+              onClick={() => updateSettings({theme: toggleLightDarkTheme(settings.theme)})}
               className="h-9 w-9 flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-              aria-label="Toggle theme"
+              aria-label={lang === 'ur' ? 'لائٹ یا ڈارک موڈ تبدیل کریں' : 'Toggle light or dark mode'}
             >
-              {settings.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {isDarkTheme(settings.theme) ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
             <button
               type="button"

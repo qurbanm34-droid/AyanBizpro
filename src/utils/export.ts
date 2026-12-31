@@ -174,7 +174,7 @@ export async function downloadElementAsPdf(
   try {
     opts?.onProgress?.(35, 'Rendering layout...');
     const canvas = await html2canvas(captureTarget, {
-      scale: 1.5,
+      scale: mode === 'thermal80' ? 2.2 : 2.0,
       useCORS: true,
       allowTaint: true,
       backgroundColor: '#ffffff',
@@ -184,8 +184,8 @@ export async function downloadElementAsPdf(
     });
 
     opts?.onProgress?.(75, 'Building PDF...');
-    // JPEG encoding is 5-10x faster and creates compact WhatsApp-shareable PDFs
-    const imgData = canvas.toDataURL('image/jpeg', 0.92);
+    // High-quality JPEG preserves sharp logos, signatures, and small text while staying fast & compact
+    const imgData = canvas.toDataURL('image/jpeg', 0.96);
     const cleanName = `${safeFilePart(filename.replace(/\.pdf$/i, ''))}.pdf`;
 
     let pdf: InstanceType<typeof jsPDF>;
@@ -278,15 +278,18 @@ export async function downloadHtmlPagesAsPdf(
   sandbox.style.cssText = `position:fixed;left:-12000px;top:0;width:${pagePxW}px;background:#ffffff;color:#0f172a;z-index:-1;`;
   document.body.appendChild(sandbox);
 
+  const renderScale = pageHtmlList.length > 25 ? 1.6 : 2.0;
+  const imgCompression = pageHtmlList.length > 25 ? 'FAST' : 'MEDIUM';
+
   try {
     let isFirstPdfPage = true;
     for (let i = 0; i < pageHtmlList.length; i++) {
       opts?.onProgress?.(i + 1, pageHtmlList.length);
       sandbox.innerHTML = pageHtmlList[i];
-      await waitForImagesQuick(sandbox, 250);
+      await waitForImagesQuick(sandbox, 400);
 
       const canvas = await html2canvas(sandbox, {
-        scale: 1.4,
+        scale: renderScale,
         useCORS: true,
         allowTaint: true,
         backgroundColor: '#ffffff',
@@ -296,24 +299,24 @@ export async function downloadHtmlPagesAsPdf(
         windowWidth: pagePxW,
       });
 
-      const imgData = canvas.toDataURL('image/jpeg', 0.90);
+      const imgData = canvas.toDataURL('image/jpeg', 0.95);
       const imgHeightMm = (canvas.height * printableW) / canvas.width;
 
       if (!isFirstPdfPage) pdf.addPage();
       isFirstPdfPage = false;
 
       if (imgHeightMm <= printableH + 1) {
-        pdf.addImage(imgData, 'JPEG', margin, margin, printableW, Math.min(imgHeightMm, printableH), undefined, 'FAST');
+        pdf.addImage(imgData, 'JPEG', margin, margin, printableW, Math.min(imgHeightMm, printableH), undefined, imgCompression);
       } else {
         // Slice safely if a single section slightly exceeds 1 A4 sheet
         let heightLeft = imgHeightMm;
         let pos = margin;
-        pdf.addImage(imgData, 'JPEG', margin, pos, printableW, imgHeightMm, undefined, 'FAST');
+        pdf.addImage(imgData, 'JPEG', margin, pos, printableW, imgHeightMm, undefined, imgCompression);
         heightLeft -= printableH;
         while (heightLeft > 1) {
           pdf.addPage();
           pos = margin - (imgHeightMm - heightLeft);
-          pdf.addImage(imgData, 'JPEG', margin, pos, printableW, imgHeightMm, undefined, 'FAST');
+          pdf.addImage(imgData, 'JPEG', margin, pos, printableW, imgHeightMm, undefined, imgCompression);
           heightLeft -= printableH;
         }
       }

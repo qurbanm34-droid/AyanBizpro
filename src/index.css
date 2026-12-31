@@ -7,6 +7,239 @@
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   --ui-font-size: 14px;
   --btn-scale: 1;
+  --theme-accent: #1d4ed8;
+}
+
+/* ============================================================
+   Curated Light & Dark Theme Palettes (Tailwind v4 CSS Tokens)
+   Cleanly remaps primary (teal-*) & neutral (slate-*) scales
+   with zero !important inversion hacks.
+   ============================================================ */
+
+/* 1. Classic Blue (Default Light — Crisp Banking Palette) */
+html[data-theme="sapphire"],
+html[data-theme="light"] {
+  --theme-accent: #1d4ed8;
+  --color-teal-50: #eff6ff;
+  --color-teal-100: #dbeafe;
+  --color-teal-200: #bfdbfe;
+  --color-teal-300: #93c5fd;
+  --color-teal-400: #60a5fa;
+  --color-teal-500: #3b82f6;
+  --color-teal-600: #2563eb;
+  --color-teal-700: #1d4ed8;
+  --color-teal-800: #1e40af;
+  --color-teal-900: #1e3a8a;
+  --color-teal-950: #172554;
+
+  --color-slate-50: #f4f6fa;
+  --color-slate-100: #ebeef4;
+  --color-slate-200: #d9dfe9;
+  --color-slate-300: #c3cbd8;
+  --color-slate-400: #8f9bb0;
+  --color-slate-500: #5c687e;
+  --color-slate-600: #434f64;
+  --color-slate-700: #313b4e;
+  --color-slate-800: #1e293b;
+  --color-slate-900: #0f172a;
+  --color-slate-950: #080d1a;
+}
+
+/* 2. Emerald Biz (Light — Fresh Commerce Green) */
+html[data-theme="emerald"] {
+  --theme-accent: #047857;
+  --color-teal-50: #ecfdf5;
+  --color-teal-100: #d1fae5;
+  --color-teal-200: #a7f3d0;
+  --color-teal-300: #6ee7b7;
+  --color-teal-400: #34d399;
+  --color-teal-500: #10b981;
+  --color-teal-600: #059669;
+  --color-teal-700: #047857;
+  --color-teal-800: #065f46;
+  --color-teal-900: #064e3b;
+  --color-teal-950: #022c22;
+
+  --color-slate-50: #f4f7f5;
+  --color-slate-100: #e9efec;
+  --color-slate-200: #d5dfd9;
+  --color-slate-300: #bccbc2;
+  --color-slate-400: #86998f;
+  --color-slate-500: #566a60;
+  --color-slate-600: #3e5047;
+  --color-slate-700: #2b3a33;
+  --color-slate-800: #1d2823;
+  --color-slate-900: #111a16;
+  --color-slate-950: #0a100d;
+}
+
+/* 3. Warm Ivory (Light — Eye-Care Ledger Paper & Bronze) */
+html[data-theme="paper"] {
+  --theme-accent: #b45309;
+  --color-teal-50: #fffbeb;
+  --color-teal-100: #fef3c7;
+  --color-teal-200: #fde68a;
+  --color-teal-300: #fcd34d;
+  --color-teal-400: #fbbf24;
+  --color-teal-500: #d97706;
+  --color-teal-600: #c2410c;
+  --color-teal-700: #b45309;
+  --color-teal-800: #92400e;
+  --color-teal-900: #78350f;
+  --color-teal-950: #451a03;
+
+  --color-slate-50: #f7f3eb;
+  --color-slate-100: #eee8dc;
+  --color-slate-200: #dfd6c6;
+  --color-slate-300: #c9beaa;
+  --color-slate-400: #968975;
+  --color-slate-500: #6a5f4e;
+  --color-slate-600: #51473a;
+  --color-slate-700: #3d352b;
+  --color-slate-800: #2b251e;
+  --color-slate-900: #1e1914;
+  --color-slate-950: #14100d;
+}
+
+/* 4. Ocean Teal (Light — Refined Cool Slate & Deep Teal) */
+html[data-theme="teal"] {
+  --theme-accent: #0f766e;
+  --color-teal-50: #f0fdfa;
+  --color-teal-100: #ccfbf1;
+  --color-teal-200: #99f6e4;
+  --color-teal-300: #5eead4;
+  --color-teal-400: #2dd4bf;
+  --color-teal-500: #14b8a6;
+  --color-teal-600: #0d9488;
+  --color-teal-700: #0f766e;
+  --color-teal-800: #115e59;
+  --color-teal-900: #134e4a;
+  --color-teal-950: #042f2e;
+
+  --color-slate-50: #f3f7f7;
+  --color-slate-100: #e7efef;
+  --color-slate-200: #d1dfdf;
+  --color-slate-300: #b6cac9;
+  --color-slate-400: #7f9a98;
+  --color-slate-500: #526b69;
+  --color-slate-600: #3c5250;
+  --color-slate-700: #293c3b;
+  --color-slate-800: #1a2928;
+  --color-slate-900: #0f1b1a;
+  --color-slate-950: #081110;
+}
+
+/* 5. Midnight Navy (Dark — Deep Navy & Crisp Blue) */
+html[data-theme="midnight"],
+html[data-theme="dark"] {
+  --theme-accent: #3b82f6;
+  --color-teal-50: #eff6ff;
+  --color-teal-100: #dbeafe;
+  --color-teal-200: #bfdbfe;
+  --color-teal-300: #93c5fd;
+  --color-teal-400: #60a5fa;
+  --color-teal-500: #3b82f6;
+  --color-teal-600: #2563eb;
+  --color-teal-700: #2563eb;
+  --color-teal-800: #1d4ed8;
+  --color-teal-900: #1e3a8a;
+  --color-teal-950: #142246;
+
+  --color-slate-50: #f1f5f9;
+  --color-slate-100: #e2e8f0;
+  --color-slate-200: #cbd5e1;
+  --color-slate-300: #aebbd0;
+  --color-slate-400: #8798b4;
+  --color-slate-500: #64748b;
+  --color-slate-600: #3d4f6e;
+  --color-slate-700: #2b3a55;
+  --color-slate-800: #1f2b42;
+  --color-slate-900: #121b2d;
+  --color-slate-950: #0a101d;
+}
+
+/* 6. Obsidian Green (Dark — Calm Slate & Emerald) */
+html[data-theme="obsidian"] {
+  --theme-accent: #10b981;
+  --color-teal-50: #ecfdf5;
+  --color-teal-100: #d1fae5;
+  --color-teal-200: #a7f3d0;
+  --color-teal-300: #6ee7b7;
+  --color-teal-400: #34d399;
+  --color-teal-500: #10b981;
+  --color-teal-600: #059669;
+  --color-teal-700: #059669;
+  --color-teal-800: #047857;
+  --color-teal-900: #064e3b;
+  --color-teal-950: #072c22;
+
+  --color-slate-50: #edf3f0;
+  --color-slate-100: #dce6e1;
+  --color-slate-200: #bfd0c7;
+  --color-slate-300: #9eb3a8;
+  --color-slate-400: #7c9488;
+  --color-slate-500: #5c7569;
+  --color-slate-600: #3a4f45;
+  --color-slate-700: #2a3d35;
+  --color-slate-800: #1d2b25;
+  --color-slate-900: #131e1a;
+  --color-slate-950: #0c1411;
+}
+
+/* 7. Royal Indigo (Dark — Graphite & Indigo) */
+html[data-theme="plum"] {
+  --theme-accent: #6366f1;
+  --color-teal-50: #eef2ff;
+  --color-teal-100: #e0e7ff;
+  --color-teal-200: #c7d2fe;
+  --color-teal-300: #a5b4fc;
+  --color-teal-400: #818cf8;
+  --color-teal-500: #6366f1;
+  --color-teal-600: #4f46e5;
+  --color-teal-700: #4f46e5;
+  --color-teal-800: #4338ca;
+  --color-teal-900: #312e81;
+  --color-teal-950: #1c1942;
+
+  --color-slate-50: #eef0fa;
+  --color-slate-100: #dfe2f2;
+  --color-slate-200: #c6cbdf;
+  --color-slate-300: #a5abc9;
+  --color-slate-400: #848bae;
+  --color-slate-500: #636a8d;
+  --color-slate-600: #424066;
+  --color-slate-700: #322f52;
+  --color-slate-800: #23203d;
+  --color-slate-900: #18162b;
+  --color-slate-950: #0f0e1c;
+}
+
+/* 8. Carbon Gold (Dark — Matte Charcoal & Warm Amber) */
+html[data-theme="carbon"] {
+  --theme-accent: #d97706;
+  --color-teal-50: #fffbeb;
+  --color-teal-100: #fef3c7;
+  --color-teal-200: #fde68a;
+  --color-teal-300: #fcd34d;
+  --color-teal-400: #fbbf24;
+  --color-teal-500: #f59e0b;
+  --color-teal-600: #d97706;
+  --color-teal-700: #b45309;
+  --color-teal-800: #92400e;
+  --color-teal-900: #78350f;
+  --color-teal-950: #381906;
+
+  --color-slate-50: #f7f4ef;
+  --color-slate-100: #ece6dc;
+  --color-slate-200: #d6cec1;
+  --color-slate-300: #b8afa0;
+  --color-slate-400: #968d7e;
+  --color-slate-500: #736b5e;
+  --color-slate-600: #4a4339;
+  --color-slate-700: #38322a;
+  --color-slate-800: #28241e;
+  --color-slate-900: #1c1915;
+  --color-slate-950: #12100e;
 }
 
 html[data-scale="compact"] {
@@ -32,6 +265,13 @@ html[data-scale="xlarge"] {
 html {
   font-size: var(--ui-font-size);
   font-family: var(--font-body);
+  background-color: var(--color-slate-50);
+  color: var(--color-slate-900);
+}
+
+html.dark {
+  background-color: var(--color-slate-950);
+  color: var(--color-slate-100);
 }
 
 h1, h2, h3, .font-display {
@@ -58,7 +298,7 @@ h1, h2, h3, .font-display {
 
 /* Smooth focus visibility */
 :focus-visible {
-  outline: 2px solid #0F766E;
+  outline: 2px solid var(--theme-accent);
   outline-offset: 2px;
 }
 

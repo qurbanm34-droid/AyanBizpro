@@ -117,7 +117,7 @@ export function createDefaultSettings(): AppSettingsState {
   const deviceId = makeId('device');
   return {
     language: 'en',
-    theme: 'light',
+    theme: 'sapphire',
     uiScale: 'normal',
     activeBusinessId: 'biz_israr_main',
     activeStaffId: 'biz_israr_main_owner',

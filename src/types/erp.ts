@@ -1,5 +1,6 @@
+import type {ThemeMode} from '../config/themes';
+export type {ThemeMode};
 export type Language = 'en' | 'ur';
-export type ThemeMode = 'light' | 'dark';
 export type UiScale = 'compact' | 'normal' | 'large' | 'xlarge';
 export type CostingMethod = 'weighted_average' | 'fifo';
 export type StaffRole = 'Owner' | 'Manager' | 'Salesperson' | 'Stock Manager' | 'Accountant';
